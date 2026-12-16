@@ -26,6 +26,12 @@ export interface Env {
   ADMIN_BASE_URL?: string;
   /** HMAC key for the admin session cookie; falls back to the OIDC secret. */
   ADMIN_SESSION_SECRET?: string;
+  /** Runtime version metadata for the deployed Worker (deploy id/tag/time). */
+  CF_VERSION_METADATA?: {
+    id: string;
+    tag: string;
+    timestamp: string;
+  };
   SESSIONS: KVNamespace;
   DB: D1Database;
   /** Static assets binding used to serve the built React dashboard. */

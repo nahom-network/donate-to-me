@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-16
+
+### Changed
+
+- Bot profile and `setMyCommands` sync now runs **once per deployed Worker
+  version** (`CF_VERSION_METADATA.id`). The KV marker is keyed by that version
+  so subsequent webhook updates and cron runs skip it; failed attempts retry.
+  Added the `[version_metadata]` binding with `CF_VERSION_METADATA`.
+
 ## [1.2.1] - 2026-12-16
 
 ### Fixed

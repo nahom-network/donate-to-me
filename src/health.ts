@@ -23,26 +23,52 @@ export async function syncBotCommands(env: Env): Promise<void> {
   await telegram(env, "setMyCommands", { commands: BOT_COMMANDS });
 }
 
-/** Register the command menu and profile text, at most once a day. */
-export async function ensureBotProfile(env: Env): Promise<void> {
+const PROFILE_SYNC_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+// One sync attempt per isolate per deployed version. This avoids even the KV
+// read on subsequent updates handled by the same isolate.
+let profileSync: { version: string; promise: Promise<void> } | null = null;
+
+/**
+ * Register the command menu and profile text once per deployed Worker version.
+ * The KV marker is keyed by the deployment (version metadata id); local dev
+ * without the binding falls back to the "dev" version.
+ */
+export function ensureBotProfile(env: Env): Promise<void> {
+  const version = env.CF_VERSION_METADATA?.id || "dev";
+  if (profileSync?.version === version) return profileSync.promise;
+  const promise = syncProfileForVersion(env, version).catch((error) => {
+    // A failed attempt must not be cached, so the next update can retry.
+    if (profileSync?.version === version) profileSync = null;
+    throw error;
+  });
+  profileSync = { version, promise };
+  return promise;
+}
+
+async function syncProfileForVersion(
+  env: Env,
+  version: string,
+): Promise<void> {
+  const markerKey = `${BOT_PROFILE_CACHE_KEY}:${version}`;
   try {
-    if (await env.SESSIONS.get(BOT_PROFILE_CACHE_KEY)) return;
+    if (await env.SESSIONS.get(markerKey)) return;
   } catch {
-    /* fall through and update anyway */
+    /* fall through and sync anyway */
   }
 
   await syncBotCommands(env);
   await telegram(env, "setMyDescription", {
     description:
-      "Support me with a secure donation. Choose an amount and pay with Telebirr, M-Pesa, or CBE Birr.",
+      "Support me with a secure donation. Choose an amount and pay with Telebirr, M-Pesa, or CBE Birr, or with Telegram Stars.",
   });
   await telegram(env, "setMyShortDescription", {
-    short_description: "Donate securely with Telebirr, M-Pesa, or CBE Birr.",
+    short_description: "Donate securely with Telebirr, M-Pesa, CBE Birr, or Stars.",
   });
 
   try {
-    await env.SESSIONS.put(BOT_PROFILE_CACHE_KEY, "1", {
-      expirationTtl: 86400,
+    await env.SESSIONS.put(markerKey, version, {
+      expirationTtl: PROFILE_SYNC_TTL_SECONDS,
     });
   } catch {
     /* not fatal: it just retries on the next run */
