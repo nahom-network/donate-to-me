@@ -118,6 +118,7 @@ export function gatewayLabel(gateway: string): string {
       telebirr: "Telebirr",
       mpesa: "M-Pesa",
       cbe: "CBE Birr",
+      stars: "Telegram Stars",
     } as Record<string, string>
   )[gateway] ?? gateway;
 }
@@ -128,6 +129,7 @@ export function gatewayColor(gateway: string): string {
       telebirr: "var(--mint)",
       mpesa: "var(--rose)",
       cbe: "var(--violet)",
+      stars: "var(--gold)",
     } as Record<string, string>
   )[gateway] ?? "var(--blue)";
 }

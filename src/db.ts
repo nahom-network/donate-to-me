@@ -76,7 +76,9 @@ export async function upsertDonation(
     orderId?: string | null;
     createdAt?: number;
     completedAt?: number | null;
-    /** Normalized payer phone (251XXXXXXXXX). */
+    /** ISO currency code; defaults to ETB. Telegram Stars use XTR. */
+    currency?: string;
+    /** Normalized payer phone (251XXXXXXXXX). Only for mobile-money rails. */
     phone?: string | null;
   },
   strict = false,
@@ -88,8 +90,8 @@ export async function upsertDonation(
   try {
     await env.DB.prepare(
       `INSERT INTO donations
-         (user_id, session_id, amount_minor, gateway, status, order_id, created_at, completed_at, phone)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (user_id, session_id, amount_minor, currency, gateway, status, order_id, created_at, completed_at, phone)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET
          status = CASE
            WHEN donations.status = 'completed' THEN 'completed'
@@ -103,6 +105,7 @@ export async function upsertDonation(
         donation.userId,
         donation.sessionId,
         donation.amountMinor,
+        donation.currency ?? "ETB",
         donation.gateway,
         donation.status,
         donation.orderId ?? null,
@@ -344,7 +347,7 @@ export async function reconcileDonations(env: Env): Promise<void> {
             user_id AS userId,
             amount_minor AS amountMinor
      FROM donations
-     WHERE status = 'pending' AND created_at >= ?
+     WHERE status = 'pending' AND created_at >= ? AND gateway <> 'stars'
      ORDER BY created_at ASC LIMIT 10`,
   )
     .bind(cutoff)
@@ -522,7 +525,7 @@ export async function getHallOfFame(
             COUNT(*) AS donationCount
      FROM donations d
      JOIN users u ON u.id = d.user_id
-     WHERE d.status = 'completed'
+     WHERE d.status = 'completed' AND d.currency = 'ETB'
      GROUP BY u.id
      ORDER BY totalMinor DESC, donationCount DESC, MIN(d.completed_at) ASC
      LIMIT ?`,

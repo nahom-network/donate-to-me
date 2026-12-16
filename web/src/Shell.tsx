@@ -3,6 +3,7 @@ import {
   Activity,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   ReceiptText,
   RefreshCw,
@@ -42,6 +43,12 @@ const NAV = [
     label: "Bot users",
     icon: UsersRound,
     hint: "Everyone who started the bot",
+  },
+  {
+    to: "/announce",
+    label: "Announce",
+    icon: Megaphone,
+    hint: "Changelog & broadcasts",
   },
   {
     to: "/system",

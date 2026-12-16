@@ -117,6 +117,38 @@ export type Overview = {
   recent: Donation[];
   topDonors: Donor[];
   pending: { count: number; amountMinor: number; oldestAt: number | null };
+  stars: {
+    completedCount: number;
+    completedAmount: number;
+    periodCount: number;
+    periodAmount: number;
+  };
+};
+
+export type ChangelogEntry = {
+  version: string;
+  date: string | null;
+  preview: string;
+  characters: number;
+};
+
+export type BroadcastJob = {
+  id: string;
+  status: "running" | "done" | "error";
+  label: string;
+  total: number;
+  processed: number;
+  sent: number;
+  failed: number;
+  startedAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+  error?: string;
+};
+
+export type BroadcastInfo = {
+  job: BroadcastJob | null;
+  users: number;
 };
 
 export type DonationsResponse = {

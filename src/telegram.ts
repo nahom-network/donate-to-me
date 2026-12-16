@@ -112,6 +112,35 @@ export async function sendWidget(
   return result?.message_id;
 }
 
+export async function sendInvoice(
+  env: Env,
+  params: Record<string, unknown>,
+): Promise<number | undefined> {
+  const result = await telegram<{ message_id: number }>(
+    env,
+    "sendInvoice",
+    params,
+  );
+  return result?.message_id;
+}
+
+export async function answerPreCheckoutQuery(
+  env: Env,
+  preCheckoutQueryId: string,
+  ok: boolean,
+  errorText?: string,
+): Promise<void> {
+  try {
+    await telegram(env, "answerPreCheckoutQuery", {
+      pre_checkout_query_id: preCheckoutQueryId,
+      ok,
+      ...(errorText ? { error_message: errorText.slice(0, 200) } : {}),
+    });
+  } catch (error) {
+    console.warn("Could not answer pre-checkout query", errorMessage(error));
+  }
+}
+
 export async function sendRichMessage(
   env: Env,
   chatId: number,

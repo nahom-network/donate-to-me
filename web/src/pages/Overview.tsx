@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Percent,
   ReceiptText,
+  Star,
   TrendingUp,
   Users,
   Wallet,
@@ -197,6 +198,31 @@ export function OverviewPage() {
             />
           </div>
 
+          <Card className="stars-strip">
+            <div className="stars-strip-head">
+              <span className="stars-icon" aria-hidden="true">
+                <Star size={16} />
+              </span>
+              <div>
+                <p className="eyebrow">Telegram Stars</p>
+                <strong>Paid separately in Stars</strong>
+              </div>
+            </div>
+            <div className="stars-strip-stats">
+              <div>
+                <strong>{count(data.stars.completedAmount)} ⭐</strong>
+                <span>{count(data.stars.completedCount)} donations all time</span>
+              </div>
+              <div>
+                <strong>{count(data.stars.periodAmount)} ⭐</strong>
+                <span>
+                  {count(data.stars.periodCount)} in the last{" "}
+                  {data.range.days} days
+                </span>
+              </div>
+            </div>
+          </Card>
+
           <div className="split-grid">
             <Card className="chart-card">
               <CardHead
@@ -318,8 +344,17 @@ export function OverviewPage() {
                       </div>
                       <GatewayChip gateway={donation.gateway} />
                       <span className="ledger-amount">
-                        {birr(donation.amountMinor)}
-                        <small>ETB</small>
+                        {donation.currency === "XTR" ? (
+                          <>
+                            {count(donation.amountMinor)}
+                            <small>⭐</small>
+                          </>
+                        ) : (
+                          <>
+                            {birr(donation.amountMinor)}
+                            <small>ETB</small>
+                          </>
+                        )}
                       </span>
                       <StatusPill status={donation.status} />
                     </Link>

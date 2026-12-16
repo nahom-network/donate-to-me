@@ -126,7 +126,9 @@ export function GatewayChip({ gateway }: { gateway: string }) {
           ? "M-Pesa"
           : gateway === "cbe"
             ? "CBE Birr"
-            : gateway}
+            : gateway === "stars"
+              ? "Telegram Stars"
+              : gateway}
     </span>
   );
 }

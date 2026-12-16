@@ -96,6 +96,13 @@ export type Overview = {
   recent: DonationRow[];
   topDonors: DonorRow[];
   pending: { count: number; amountMinor: number; oldestAt: number | null };
+  /** Telegram Stars totals, kept separate from ETB revenue. */
+  stars: {
+    completedCount: number;
+    completedAmount: number;
+    periodCount: number;
+    periodAmount: number;
+  };
 };
 
 type CountRow = { status: string; count: number; amountMinor: number };
@@ -151,61 +158,63 @@ export async function getOverview(env: Env, days: number): Promise<Overview> {
   const previousFrom = from - span * DAY_MS;
 
   const results = await db.batch([
-    // 0 — all-time totals by status
+    // 0 — all-time ETB totals by status
     db.prepare(
       `SELECT status, COUNT(*) AS count, COALESCE(SUM(amount_minor), 0) AS amountMinor
-       FROM donations GROUP BY status`,
+       FROM donations WHERE currency = 'ETB' GROUP BY status`,
     ),
-    // 1 — all-time completed aggregate
+    // 1 — all-time completed ETB aggregate
     db.prepare(
       `SELECT COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor,
               COUNT(DISTINCT user_id) AS donors
-       FROM donations WHERE status = 'completed'`,
+       FROM donations WHERE status = 'completed' AND currency = 'ETB'`,
     ),
-    // 2 — completed in the selected window
+    // 2 — completed ETB in the selected window
     db.prepare(
       `SELECT COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor,
               COUNT(DISTINCT user_id) AS donors
        FROM donations
-       WHERE status = 'completed' AND completed_at >= ? AND completed_at <= ?`,
+       WHERE status = 'completed' AND currency = 'ETB'
+         AND completed_at >= ? AND completed_at <= ?`,
     ).bind(from, now),
-    // 3 — completed in the preceding window
+    // 3 — completed ETB in the preceding window
     db.prepare(
       `SELECT COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor,
               COUNT(DISTINCT user_id) AS donors
        FROM donations
-       WHERE status = 'completed' AND completed_at >= ? AND completed_at < ?`,
+       WHERE status = 'completed' AND currency = 'ETB'
+         AND completed_at >= ? AND completed_at < ?`,
     ).bind(previousFrom, from),
-    // 4 — attempts created in the selected window, by status
+    // 4 — ETB attempts created in the selected window, by status
     db.prepare(
       `SELECT status, COUNT(*) AS count, COALESCE(SUM(amount_minor), 0) AS amountMinor
-       FROM donations WHERE created_at >= ? GROUP BY status`,
+       FROM donations WHERE currency = 'ETB' AND created_at >= ? GROUP BY status`,
     ).bind(from),
-    // 5 — completed value per day
+    // 5 — completed ETB value per day
     db.prepare(
       `SELECT strftime('%Y-%m-%d', completed_at / 1000, 'unixepoch') AS day,
               COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor
        FROM donations
-       WHERE status = 'completed' AND completed_at >= ?
+       WHERE status = 'completed' AND currency = 'ETB' AND completed_at >= ?
        GROUP BY day`,
     ).bind(from),
-    // 6 — checkouts created per day, by status
+    // 6 — ETB checkouts created per day, by status
     db.prepare(
       `SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day,
               status, COUNT(*) AS count
-       FROM donations WHERE created_at >= ?
+       FROM donations WHERE currency = 'ETB' AND created_at >= ?
        GROUP BY day, status`,
     ).bind(from),
-    // 7 — payment rails in the window
+    // 7 — payment rails in the window (ETB only)
     db.prepare(
       `SELECT gateway, COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor
        FROM donations
-       WHERE status = 'completed' AND completed_at >= ?
+       WHERE status = 'completed' AND currency = 'ETB' AND completed_at >= ?
        GROUP BY gateway ORDER BY amountMinor DESC`,
     ).bind(from),
     // 8 — newest checkouts
@@ -218,7 +227,7 @@ export async function getOverview(env: Env, days: number): Promise<Overview> {
        FROM donations d LEFT JOIN users u ON u.id = d.user_id
        ORDER BY d.created_at DESC LIMIT 8`,
     ),
-    // 9 — leading supporters
+    // 9 — leading supporters (ETB only)
     db.prepare(
       `SELECT u.id AS userId, u.first_name AS firstName, u.username,
               COUNT(*) AS donationCount,
@@ -226,29 +235,45 @@ export async function getOverview(env: Env, days: number): Promise<Overview> {
               COALESCE(AVG(d.amount_minor), 0) AS avgMinor,
               MIN(d.completed_at) AS firstAt, MAX(d.completed_at) AS lastAt
        FROM donations d JOIN users u ON u.id = d.user_id
-       WHERE d.status = 'completed'
+       WHERE d.status = 'completed' AND d.currency = 'ETB'
        GROUP BY u.id
        ORDER BY totalMinor DESC, donationCount DESC LIMIT 5`,
     ),
-    // 10 — money still in flight
+    // 10 — ETB money still in flight
     db.prepare(
       `SELECT COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor,
               MIN(created_at) AS oldestAt
-       FROM donations WHERE status = 'pending'`,
+       FROM donations WHERE status = 'pending' AND currency = 'ETB'`,
     ),
-    // 11 — last 24 hours
+    // 11 — last 24 hours (ETB)
     db.prepare(
       `SELECT COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor
-       FROM donations WHERE status = 'completed' AND completed_at >= ?`,
+       FROM donations
+       WHERE status = 'completed' AND currency = 'ETB' AND completed_at >= ?`,
     ).bind(now - DAY_MS),
-    // 12 — today (UTC)
+    // 12 — today (UTC, ETB)
     db.prepare(
       `SELECT COUNT(*) AS count,
               COALESCE(SUM(amount_minor), 0) AS amountMinor
-       FROM donations WHERE status = 'completed' AND completed_at >= ?`,
+       FROM donations
+       WHERE status = 'completed' AND currency = 'ETB' AND completed_at >= ?`,
     ).bind(startOfUtcDay(now)),
+    // 13 — completed Telegram Stars all time (amount is whole Stars)
+    db.prepare(
+      `SELECT COUNT(*) AS count,
+              COALESCE(SUM(amount_minor), 0) AS amountMinor
+       FROM donations WHERE status = 'completed' AND currency = 'XTR'`,
+    ),
+    // 14 — completed Telegram Stars in the selected window
+    db.prepare(
+      `SELECT COUNT(*) AS count,
+              COALESCE(SUM(amount_minor), 0) AS amountMinor
+       FROM donations
+       WHERE status = 'completed' AND currency = 'XTR'
+         AND completed_at >= ? AND completed_at <= ?`,
+    ).bind(from, now),
   ]);
 
   const statuses = rows<CountRow>(results[0]);
@@ -296,6 +321,13 @@ export async function getOverview(env: Env, days: number): Promise<Overview> {
     amountMinor: 0,
     donors: 0,
   };
+  const starsAll = first<{ count: number; amountMinor: number }>(results[13]) ?? {
+    count: 0,
+    amountMinor: 0,
+  };
+  const starsPeriod = first<{ count: number; amountMinor: number }>(
+    results[14],
+  ) ?? { count: 0, amountMinor: 0 };
 
   const byStatus = new Map(
     statuses.map((row) => [
@@ -411,6 +443,12 @@ export async function getOverview(env: Env, days: number): Promise<Overview> {
       amountMinor: num(pending.amountMinor),
       oldestAt: pending.oldestAt ? num(pending.oldestAt) : null,
     },
+    stars: {
+      completedCount: num(starsAll.count),
+      completedAmount: num(starsAll.amountMinor),
+      periodCount: num(starsPeriod.count),
+      periodAmount: num(starsPeriod.amountMinor),
+    },
   };
 }
 
@@ -443,7 +481,8 @@ export async function getDonations(
   if (
     filters.gateway === "telebirr" ||
     filters.gateway === "mpesa" ||
-    filters.gateway === "cbe"
+    filters.gateway === "cbe" ||
+    filters.gateway === "stars"
   ) {
     clauses.push("d.gateway = ?");
     binds.push(filters.gateway);
@@ -523,7 +562,7 @@ export async function getDonors(
       .prepare(
         `SELECT COUNT(DISTINCT u.id) AS total
          FROM donations d JOIN users u ON u.id = d.user_id
-         WHERE d.status = 'completed' ${where}`,
+         WHERE d.status = 'completed' AND d.currency = 'ETB' ${where}`,
       )
       .bind(...binds),
     db
@@ -534,7 +573,7 @@ export async function getDonors(
                 COALESCE(AVG(d.amount_minor), 0) AS avgMinor,
                 MIN(d.completed_at) AS firstAt, MAX(d.completed_at) AS lastAt
          FROM donations d JOIN users u ON u.id = d.user_id
-         WHERE d.status = 'completed' ${where}
+         WHERE d.status = 'completed' AND d.currency = 'ETB' ${where}
          GROUP BY u.id
          ORDER BY totalMinor DESC, donationCount DESC
          LIMIT ?`,
@@ -608,6 +647,7 @@ export async function getBotUsers(
                   COALESCE(SUM(CASE WHEN status = 'completed' THEN amount_minor ELSE 0 END), 0) AS totalMinor,
                   COUNT(*) AS checkoutCount
            FROM donations
+           WHERE currency = 'ETB'
            GROUP BY user_id
          ) d ON d.user_id = u.id
          ${where}

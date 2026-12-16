@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-16
+
+### Added
+
+- **Telegram Stars donations.** `/stars` (and the **Pay with Stars** button on
+  `/start`) offers `STAR_AMOUNTS` (default `10,50,100,250`), sends a `XTR`
+  invoice via `sendInvoice`, approves `pre_checkout_query`, and records
+  `successful_payment` as a completed donation with `gateway = 'stars'`,
+  `currency = 'XTR'`, and the Telegram charge id as order reference. Stars are
+  excluded from ETB totals, charts, donor leaderboards, and Hall of Fame, and
+  shown in a separate Overview strip and in the ledger with ⭐ amounts.
+- **Admin Announce page.** `/admin/announce` lists every release parsed from
+  `CHANGELOG.md` with one-click **Announce latest** / **Announce** buttons, plus
+  a custom message composer with optional Telegram HTML mode. Broadcasts are
+  queued in KV (`admin:broadcast:job`), sent in rate-limited background
+  batches, show live sent/failed/processed progress, and resume from the
+  15-minute cron when unfinished. New APIs: `GET /admin/api/changelog`,
+  `GET|POST /admin/api/broadcast`.
+- Wrangler Text rule for `*.md` and `STAR_AMOUNTS` config var.
+
+### Changed
+
+- Webhook `allowed_updates` now includes `pre_checkout_query` (watchdog
+  repairs stale registrations automatically).
+- Dashboard write actions are limited to reconciliation and broadcasts; all
+  ETB aggregate queries filter `currency = 'ETB'`.
+- Docs updated in `README.md`, `DEPLOY.md`, and `AGENTS.md`.
+
 ## [1.1.0] - 2026-12-16
 
 ### Added

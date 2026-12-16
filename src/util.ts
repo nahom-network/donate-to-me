@@ -34,6 +34,13 @@ export function escapeHtml(value: string): string {
   );
 }
 
+/** Approximate visible character count for Telegram HTML messages. */
+export function visibleHtmlLength(html: string): number {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, "x").length;
+}
+
 export function formatPhone(phone: string | null | undefined): string {
   if (!phone) return "—";
   const digits = phone.replace(/\D/g, "");

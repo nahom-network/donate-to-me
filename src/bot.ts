@@ -5,17 +5,26 @@ import type {
   Session,
   TgCallback,
   TgMessage,
+  TgPreCheckoutQuery,
   TgUpdate,
   TgWidgetQuery,
 } from "./types";
-import { GATEWAYS, PENDING_TTL_SECONDS, parseAmounts, type Gateway } from "./constants";
+import {
+  GATEWAYS,
+  PENDING_TTL_SECONDS,
+  parseAmounts,
+  parseStarAmounts,
+  type Gateway,
+} from "./constants";
 import {
   answerCallback,
+  answerPreCheckoutQuery,
   answerWidgetQuery,
   deleteMessage,
   editMessageText,
   editMessageWidgetData,
   sendChatAction,
+  sendInvoice,
   sendMessage,
   sendMessageGetId,
   sendPhoto,
@@ -83,6 +92,9 @@ export async function handleUpdate(
     } else if (update.widget_query) {
       await recordUser(env, update.widget_query.from);
       await onWidgetQuery(update.widget_query, env);
+    } else if (update.pre_checkout_query) {
+      await recordUser(env, update.pre_checkout_query.from);
+      await onPreCheckoutQuery(update.pre_checkout_query, env);
     }
   } catch (error) {
     console.error(
@@ -123,6 +135,9 @@ async function onMessage(message: TgMessage, env: Env, origin?: string) {
     .exec(messageText)?.[1]
     ?.toLowerCase();
 
+  // Telegram delivers paid Stars invoices as a message with successful_payment.
+  if (message.successful_payment) return handleStarsPayment(message, env);
+
   // Phone sharing and reply keyboards only work in a direct chat. The public
   // hall of fame is the one command that also works in groups.
   if (message.chat.type && message.chat.type !== "private") {
@@ -150,8 +165,8 @@ async function onMessage(message: TgMessage, env: Env, origin?: string) {
     }
     const caption =
       `Selam${name}! 👋\n\n` +
-      `This bot lets you support me with a secure donation via Telebirr, M-Pesa, or CBE Birr.\n\n` +
-      `Tap <b>Donate</b> to choose an amount.`;
+      `This bot lets you support me with a secure donation via Telebirr, M-Pesa, or CBE Birr, or with Telegram Stars.\n\n` +
+      `Tap <b>Donate</b> to choose an amount and payment method.`;
     try {
       return await sendPhoto(
         env,
@@ -177,6 +192,10 @@ async function onMessage(message: TgMessage, env: Env, origin?: string) {
       amountKeyboard(env),
     );
   }
+  if (command === "stars") {
+    await resetPending(env, chatId, userId);
+    return showStarsAmounts(env, chatId);
+  }
   if (command === "status") {
     return showStatus(chatId, userId, env);
   }
@@ -194,7 +213,7 @@ async function onMessage(message: TgMessage, env: Env, origin?: string) {
     return sendMessage(
       env,
       chatId,
-      "Use /donate to pick an amount and payment method. Next, reply to the prompt with the mobile number registered with your Telebirr, M-Pesa, or CBE Birr account so the payment request can be sent. Use /status to check the result, /halloffame to see the top donors, /phones to show or hide your saved numbers, or /cancel to stop.",
+      "Use /donate to pick an amount and payment method. Next, reply to the prompt with the mobile number registered with your Telebirr, M-Pesa, or CBE Birr account so the payment request can be sent. Use /stars to donate with Telegram Stars instead. Use /status to check the result, /halloffame to see the top donors, /phones to show or hide your saved numbers, or /cancel to stop.",
     );
   }
 
@@ -248,9 +267,10 @@ function startKeyboard() {
   return {
     inline_keyboard: [
       [{ text: "Donate 🫴", callback_data: "donate", style: "success" }],
+      [{ text: "⭐ Pay with Stars", callback_data: "stars", style: "primary" }],
       [
         {
-          text: "⭐ Open source on GitHub",
+          text: "Open source on GitHub",
           url: "https://github.com/nahom-network/donate-to-me",
           style: "primary",
         },
@@ -327,6 +347,26 @@ async function onCallback(query: TgCallback, env: Env) {
 
   if (query.data === "cancel") {
     return cancelDonation(env, chatId, userId, messageId);
+  }
+
+  if (query.data === "stars") {
+    await resetPending(env, chatId, userId);
+    if (query.message?.photo && messageId) {
+      await deleteMessage(env, chatId, messageId);
+      return showStarsAmounts(env, chatId);
+    }
+    return showStarsAmounts(env, chatId, messageId);
+  }
+
+  const starsMatch = /^stars:(\d{1,6})$/.exec(query.data);
+  if (starsMatch) {
+    return startStarsInvoice(
+      env,
+      chatId,
+      userId,
+      Number(starsMatch[1]),
+      messageId,
+    );
   }
 
   if (query.data === "donate" || query.data === "back") {
@@ -1275,4 +1315,195 @@ async function showHallOfFame(chatId: number, env: Env) {
       "I couldn’t load the hall of fame right now. Try again in a moment.",
     );
   }
+}
+
+/** Telegram Stars amount picker, independent of the ETB widget flow. */
+async function showStarsAmounts(
+  env: Env,
+  chatId: number,
+  editMessageId?: number,
+): Promise<void> {
+  const amounts = parseStarAmounts(env.STAR_AMOUNTS);
+  const rows: InlineButton[][] = [];
+  for (let index = 0; index < amounts.length; index += 2) {
+    rows.push(
+      amounts.slice(index, index + 2).map((amount) => ({
+        text: `${amount} ⭐`,
+        callback_data: `stars:${amount}`,
+        style: "primary" as const,
+      })),
+    );
+  }
+  rows.push([{ text: "Cancel", callback_data: "cancel", style: "danger" }]);
+  const text =
+    `⭐ <b>Donate with Telegram Stars</b>\n\n` +
+    `Telegram Stars are Telegram’s in-app currency. Choose an amount:`;
+  if (editMessageId) {
+    return editMessageText(env, chatId, editMessageId, text, {
+      inline_keyboard: rows,
+    });
+  }
+  return sendMessage(env, chatId, text, { inline_keyboard: rows });
+}
+
+function starsPayload(userId: number, amount: number): string {
+  const nonce = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+  return `stars:${userId}:${amount}:${nonce}`;
+}
+
+function parseStarsPayload(
+  payload: string,
+): { userId: number; amount: number } | null {
+  const match = /^stars:(\d+):(\d{1,6}):[a-z0-9]{4,32}$/i.exec(payload);
+  if (!match) return null;
+  const userId = Number(match[1]);
+  const amount = Number(match[2]);
+  if (
+    !Number.isSafeInteger(userId) ||
+    userId <= 0 ||
+    !Number.isInteger(amount) ||
+    amount <= 0
+  ) {
+    return null;
+  }
+  return { userId, amount };
+}
+
+async function startStarsInvoice(
+  env: Env,
+  chatId: number,
+  userId: number,
+  amount: number,
+  messageId?: number,
+): Promise<void> {
+  if (!parseStarAmounts(env.STAR_AMOUNTS).includes(amount)) {
+    return sendMessage(
+      env,
+      chatId,
+      "That Stars amount isn’t available. Send /stars to pick another.",
+    );
+  }
+
+  const payload = starsPayload(userId, amount);
+  await upsertDonation(env, {
+    userId,
+    sessionId: payload,
+    amountMinor: amount,
+    currency: "XTR",
+    gateway: "stars",
+    status: "pending",
+  });
+
+  let invoiceId: number | undefined;
+  try {
+    invoiceId = await sendInvoice(env, {
+      chat_id: chatId,
+      title: "Donate with Telegram Stars",
+      description: `Support this bot with ${amount} Telegram Stars. Thank you!`,
+      payload,
+      provider_token: "",
+      currency: "XTR",
+      prices: [{ label: `${amount} Stars`, amount }],
+      // Non-empty so forwarded copies link back instead of exposing Pay.
+      start_parameter: `stars-${userId}`,
+    });
+  } catch (error) {
+    console.error(
+      "Could not send Stars invoice",
+      JSON.stringify({ userId, amount, error: errorMessage(error) }),
+    );
+  }
+
+  if (!invoiceId) {
+    await markDonationExpired(env, payload);
+    return sendMessage(
+      env,
+      chatId,
+      "I couldn’t open a Stars invoice right now. Please try again in a moment.",
+    );
+  }
+  if (messageId) await deleteMessage(env, chatId, messageId);
+}
+
+async function onPreCheckoutQuery(query: TgPreCheckoutQuery, env: Env) {
+  const parsed = parseStarsPayload(query.invoice_payload);
+  const valid =
+    query.currency === "XTR" &&
+    parsed !== null &&
+    parsed.userId === query.from.id &&
+    parsed.amount === query.total_amount;
+  if (!valid) {
+    console.warn(
+      "Rejected Stars pre-checkout",
+      JSON.stringify({
+        userId: query.from.id,
+        currency: query.currency,
+        total: query.total_amount,
+      }),
+    );
+    return answerPreCheckoutQuery(
+      env,
+      query.id,
+      false,
+      "This Stars invoice is no longer valid. Send /stars to try again.",
+    );
+  }
+  return answerPreCheckoutQuery(env, query.id, true);
+}
+
+async function handleStarsPayment(message: TgMessage, env: Env) {
+  const payment = message.successful_payment!;
+  const userId = message.from?.id;
+  if (
+    !userId ||
+    payment.currency !== "XTR" ||
+    !Number.isInteger(payment.total_amount) ||
+    payment.total_amount <= 0
+  ) {
+    console.warn(
+      "Ignoring unexpected successful_payment",
+      JSON.stringify({
+        currency: payment.currency,
+        amount: payment.total_amount,
+        hasUser: Boolean(userId),
+      }),
+    );
+    return;
+  }
+
+  const parsed = parseStarsPayload(payment.invoice_payload);
+  const sessionId =
+    parsed && parsed.userId === userId
+      ? payment.invoice_payload
+      : `stars:${userId}:${payment.telegram_payment_charge_id}`;
+  try {
+    await upsertDonation(
+      env,
+      {
+        userId,
+        sessionId,
+        amountMinor: payment.total_amount,
+        currency: "XTR",
+        gateway: "stars",
+        status: "completed",
+        orderId: payment.telegram_payment_charge_id,
+        completedAt: Date.now(),
+      },
+      true,
+    );
+  } catch (error) {
+    console.error(
+      "Could not record Stars donation",
+      JSON.stringify({ userId, error: errorMessage(error) }),
+    );
+  }
+
+  const name = message.from?.first_name
+    ? `, ${escapeHtml(message.from.first_name)}`
+    : "";
+  await sendMessage(
+    env,
+    message.chat.id,
+    `⭐ <b>Thank you${name}!</b>\n\nYour donation of <b>${payment.total_amount} Stars</b> was received.`,
+  );
 }

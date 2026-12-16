@@ -8,6 +8,8 @@ export interface Env {
   /** Secret shown once when the payment webhook endpoint is created. */
   JAMI_WEBHOOK_SECRET?: string;
   DONATION_AMOUNTS?: string;
+  /** Comma-separated Telegram Stars amounts for `/stars`. */
+  STAR_AMOUNTS?: string;
   /** Optional public URL of the Telegram webhook, used by the watchdog. */
   WEBHOOK_URL?: string;
   /** Optional public image URL for /start; defaults to the bundled sticker. */
@@ -45,12 +47,29 @@ export type TgContact = {
   first_name?: string;
 };
 
+export type TgSuccessfulPayment = {
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
+  telegram_payment_charge_id: string;
+  provider_payment_charge_id?: string;
+};
+
+export type TgPreCheckoutQuery = {
+  id: string;
+  from: TgUser;
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
+};
+
 export type TgMessage = {
   message_id?: number;
   chat: TgChat;
   from?: TgUser;
   text?: string;
   contact?: TgContact;
+  successful_payment?: TgSuccessfulPayment;
 };
 
 export type TgCallback = {
@@ -79,6 +98,7 @@ export type TgUpdate = {
   callback_query?: TgCallback;
   /** Only delivered when `widget_query` is in the webhook's allowed_updates. */
   widget_query?: TgWidgetQuery;
+  pre_checkout_query?: TgPreCheckoutQuery;
 };
 
 export type ButtonStyle = "primary" | "success" | "danger";

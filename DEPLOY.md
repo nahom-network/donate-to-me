@@ -131,10 +131,12 @@ pnpm run db:migrate:local    # for `wrangler dev`
 The migrations create:
 
 - `users` — one row per person who interacts with the bot (`id`, names, first/last seen, interaction count).
-- `donations` — one row per checkout, linked to `users.id` by foreign key, with amount, gateway, status and order reference.
-- `0002_dashboard_indexes.sql` — read indexes for the dashboard timeline and donor queries.
+- `donations` - one row per checkout, linked to `users.id` by foreign key, with amount, currency (`ETB` or `XTR`), gateway (including `stars`), status and order reference.
+- `0002_dashboard_indexes.sql` - read indexes for the dashboard timeline and donor queries.
+- `0003_donation_phone.sql` - payer phone column on donations for the admin ledger.
+- `0004_user_phones.sql` - saved phone numbers per Telegram user for suggestions and `/phones`.
 
-Apply both migrations before opening `/admin` on an existing deployment.
+Apply all migrations before opening `/admin` or accepting donations on an existing deployment.
 
 Inspect it with:
 
@@ -167,6 +169,7 @@ binding = "ASSETS"
 
 [vars]
 DONATION_AMOUNTS = "50,100,250,500"     # optional, ETB
+STAR_AMOUNTS = "10,50,100,250"          # optional, whole Telegram Stars
 START_IMAGE_URL = ""                    # optional, public image URL for /start
 TELEGRAM_OIDC_CLIENT_ID = ""            # BotFather → Login Widget → Client ID
 ADMIN_TELEGRAM_IDS = ""                 # comma-separated Telegram user ids
@@ -180,7 +183,7 @@ crons = ["*/15 * * * *"]
 Notes:
 
 - `JAMI_PRODUCT_ID` is **not** in `[vars]` on purpose. Everything under `[vars]` is uploaded on every deploy, so a blank placeholder there replaces the real value and the webhook starts returning `503 Payment setup incomplete`. Set it as a secret (step 5); secrets are never touched by a deploy.
-- `DONATION_AMOUNTS` is a comma-separated list of whole ETB amounts. Invalid entries are ignored; if none survive, the defaults `50,100,250,500` are used.
+- `DONATION_AMOUNTS` is a comma-separated list of whole ETB amounts. Invalid entries are ignored; if none survive, the defaults `50,100,250,500` are used. `STAR_AMOUNTS` works the same way for the `/stars` Telegram Stars flow (defaults `10,50,100,250`). Telegram Stars need no payment-provider secret; the bot's Stars balance is handled by Telegram.
 - `START_IMAGE_URL` is an optional public image URL used as the `/start` photo. Leave it empty to use the bundled `public/sticker.webp`; Telegram fetches the URL server-side.
 - `WEBHOOK_URL` must be the exact URL you register in step 7 and must end in `/telegram/webhook`. Setting it lets the watchdog restore a webhook that was deleted before the Worker ever saw an update. If omitted, the Worker learns its URL from the first update it receives.
 - `TELEGRAM_OIDC_CLIENT_ID` and `ADMIN_TELEGRAM_IDS` are filled in step 6b. The dashboard stays disabled while either is empty.
@@ -272,7 +275,7 @@ The dashboard lives at `https://<YOUR_WORKER_HOST>/admin` and uses Telegram OIDC
 
 If you use a custom domain or a route, set `ADMIN_BASE_URL` in `wrangler.toml` to that origin and register the same origin + `/admin/auth/callback` in BotFather. The callback URL is computed from the request origin by default.
 
-The Worker verifies the OIDC ID token signature against Telegram's JWKS, checks `iss`, `aud`, and `exp`, and re-checks `ADMIN_TELEGRAM_IDS` on every API request. Sessions are HttpOnly cookies with a 12-hour lifetime. The dashboard makes no donation mutations; the only write action is the idempotent reconciliation runner.
+The Worker verifies the OIDC ID token signature against Telegram's JWKS, checks `iss`, `aud`, and `exp`, and re-checks `ADMIN_TELEGRAM_IDS` on every API request. Sessions are HttpOnly cookies with a 12-hour lifetime. The dashboard makes no donation mutations; its write actions are the idempotent reconciliation runner and the Announce page's one-way broadcasts (changelog or custom messages).
 
 ## 7. Register the Telegram webhook
 

@@ -5,7 +5,7 @@
 
 **Support the project:** use the live bot at [@donate_to_me_bot](https://t.me/donate_to_me_bot).
 
-A small Telegram bot that lets people choose a donation amount, select Telebirr, M-Pesa, or CBE Birr, and pay through a secure hosted checkout. It runs on Cloudflare Workers. It does not use OCR or collect transaction IDs.
+A small Telegram bot that lets people choose a donation amount, select Telebirr, M-Pesa, or CBE Birr, or pay with Telegram Stars, and pay through a secure hosted checkout. It runs on Cloudflare Workers. It does not use OCR or collect transaction IDs.
 
 **New here?** Follow [DEPLOY.md](DEPLOY.md) for the full from-zero setup: Cloudflare login, KV namespace, secrets, deploy, Telegram webhook, and verification.
 
@@ -23,6 +23,7 @@ The same Worker also serves a private admin dashboard at `/admin`: a React + Vit
 
 4. Open the secure checkout (or approve the prompt on the phone). A signed webhook notifies the bot as soon as the payment completes, so it messages you automatically; you can also tap **I’ve paid — check status** or send `/status`.
 5. `/halloffame` shows the top three people by total completed donations, aggregated across all their donations (first names only, no usernames), as a podium widget with **Share** and **Copy top 3** buttons. Telegram never lets a widget be forwarded (`protect_content` is forced in production), so Share posts a `t.me/…?start=fame` link that makes the bot send a fresh podium to whoever opens it.
+6. `/stars` (or the **Pay with Stars** button on `/start`) opens Telegram Stars amounts from `STAR_AMOUNTS` (default `10,50,100,250`). The bot sends a Telegram invoice in `XTR` with an empty `provider_token`, approves the `pre_checkout_query`, and records `successful_payment` as a completed donation with `gateway = 'stars'` and `currency = 'XTR'` (amount in whole Stars). No phone number is needed. Stars are kept separate from ETB revenue, totals, donor leaderboards, and Hall of Fame.
 
 The settlement message is a widget too: a check, the amount, the rail that paid (with its logo) and the receipt reference, personalised with the donor's first name when D1 has it. A declined, failed or timed-out payment gets the matching failure card — red cross or amber clock, the provider's reason, the amount, and a **Try again** button that reopens the amount picker.
 
@@ -55,9 +56,9 @@ The amount picker is a widget: one message with fixed HTML, redrawn from `chat_d
    pnpm exec wrangler secret put TELEGRAM_BOT_TOKEN
    ```
 
-   The API token should be a test token while testing. Use a long random string for `JAMI_WEBHOOK_SECRET`. `JAMI_PRODUCT_ID` is a secret on purpose: a `[vars]` entry would be overwritten by the blank template value on every deploy.
+   The API token should be a test token while testing. Use a long random string for `JAMI_WEBHOOK_SECRET`. `JAMI_PRODUCT_ID` is a secret on purpose: a `[vars]` entry would be overwritten by the blank template value on every deploy. Telegram Stars need no extra secret; the bot's Stars balance is managed by Telegram.
 
-7. Adjust `DONATION_AMOUNTS` in `wrangler.toml` if desired. Amounts are ETB. Set `START_IMAGE_URL` to use your own `/start` image (leave it empty for the bundled sticker).
+7. Adjust `DONATION_AMOUNTS` and `STAR_AMOUNTS` in `wrangler.toml` if desired. Donation amounts are ETB; Stars amounts are whole Telegram Stars. Set `START_IMAGE_URL` to use your own `/start` image (leave it empty for the bundled sticker).
 8. Run locally with `pnpm run dev` or deploy with `pnpm run deploy`.
 9. Register the Telegram webhook after deployment:
 
@@ -89,10 +90,11 @@ Open `https://<YOUR_WORKER_HOST>/admin` and sign in with Telegram. Nothing is pu
 
 **What it shows**
 
-- **Overview** — settled revenue for the selected 7/30/90-day window, growth against the previous window, checkouts in flight, today and last-24-hour totals, settlement rate, a daily value/volume chart, payment-rail split, the newest checkouts, and all-time top supporters.
-- **Donations** — searchable, filterable ledger (status + rail) with a detail drawer: supporter identity, payer phone number, timeline, amount, rail, order id, session id, and Telegram id. Search matches phone numbers in both local (`09…`/`07…`) and normalized (`251…`) form.
-- **Supporters** — lifetime giving aggregated across completed donations, with a podium, search, and per-donor averages.
+- **Overview** — settled ETB revenue for the selected 7/30/90-day window, growth against the previous window, checkouts in flight, today and last-24-hour totals, settlement rate, a daily value/volume chart, payment-rail split, the newest checkouts, all-time top supporters, and a separate Telegram Stars strip (all-time and window totals in ⭐, excluded from ETB revenue).
+- **Donations** — searchable, filterable ledger (status + rail, including Telegram Stars) with a detail drawer: supporter identity, payer phone number, timeline, amount (Stars show ⭐), rail, order id, session id, and Telegram id. Search matches phone numbers in both local (`09…`/`07…`) and normalized (`251…`) form.
+- **Supporters** — lifetime ETB giving aggregated across completed donations, with a podium, search, and per-donor averages.
 - **Bot users** — every Telegram account that started the bot or interacted with it, not just donors: first/last seen, interaction count, language code, and completed-gift totals, with search and pagination.
+- **Announce** — one-click broadcasts of any `CHANGELOG.md` release (latest or older) or a custom text/HTML message to every user in the bot users table, with live progress (sent/failed/processed) and background batching.
 - **System** — `/health` data, webhook registration and delivery state, configuration checklist, the allowlist (with a copyable `ADMIN_TELEGRAM_IDS` line), OIDC/session policy, and a background reconciliation runner that reports what it recovered.
 
 **How access works**
@@ -116,7 +118,9 @@ Open `https://<YOUR_WORKER_HOST>/admin` and sign in with Telegram. Nothing is pu
 
 4. Deploy. `pnpm run deploy` builds the dashboard first, then uploads the Worker and assets together.
 
-The login flow uses OIDC authorization code + PKCE. The Worker verifies the ID token signature against Telegram's JWKS, checks the issuer/audience/expiry, and only then issues a signed `HttpOnly`, `SameSite=Lax` cookie (12 hours). The allowlist is re-checked on every API request, so removing an id revokes access immediately. The dashboard cannot mutate donation state; the only write action is the idempotent reconciliation runner.
+The login flow uses OIDC authorization code + PKCE. The Worker verifies the ID token signature against Telegram's JWKS, checks the issuer/audience/expiry, and only then issues a signed `HttpOnly`, `SameSite=Lax` cookie (12 hours). The allowlist is re-checked on every API request, so removing an id revokes access immediately. The dashboard cannot mutate donation state; the only dashboard write actions are the idempotent reconciliation runner and starting a broadcast.
+
+Broadcasts are sent in Telegram-rate-limited background batches. Each job is stored in KV (`admin:broadcast:job`) and resumed by the 15-minute cron if it does not finish within the request's background window. Telegram rejects messages to users who blocked the bot; those recipients count as failed. Changelog announcements are built server-side from `CHANGELOG.md` (imported as text through the Wrangler Text rule) into Telegram-safe HTML.
 
 **Local dashboard development**
 
@@ -129,23 +133,24 @@ pnpm run dev:web    # Vite on :5173/dashboard/ with HMR, proxies /admin/* to :87
 
 ## Chat commands
 
-- `/start` or `/donate` — choose an amount and payment rail.
+- `/start` or `/donate` — choose an amount and payment rail in ETB.
+- `/stars` — choose an amount and donate with Telegram Stars.
 - `/status` — ask the payment provider for the latest checkout status. The status endpoint reconciles with the provider.
-- `/halloffame` (or `/top`, `/topdonors`) — show the top three donors by completed amount.
+- `/halloffame` (or `/top`, `/topdonors`) — show the top three donors by completed ETB amount.
 - `/help` — show a short help message.
 - `/phones` (or `/suggestions`) — list your saved phone numbers with a Show/Hide toggle for each suggestion.
 - `/cancel` — cancel a checkout that is waiting for a phone number.
 
-The command menu is registered automatically (from the 15-minute cron job), so the Telegram menu shows `/donate`, `/status`, `/halloffame`, `/phones`, `/help`, and `/cancel`.
+The command menu is registered automatically (from the 15-minute cron job), so the Telegram menu shows `/donate`, `/stars`, `/status`, `/halloffame`, `/phones`, `/help`, and `/cancel`.
 
 ### What is stored
 
 - **D1 `users`** — everyone who interacts with the bot: Telegram id, first name, username, language code, first/last seen timestamps, and an interaction counter.
-- **D1 `donations`** — one row per checkout, linked to `users.id` by foreign key: amount, currency, gateway, status (`pending` / `completed` / `expired`), order reference, payer phone (normalized `251XXXXXXXXX`), and timestamps. The `session_id` is unique, so retries cannot duplicate a donation.
+- **D1 `donations`** — one row per checkout, linked to `users.id` by foreign key: amount, currency (`ETB` or `XTR` for Telegram Stars), gateway (`telebirr` / `mpesa` / `cbe` / `stars`), status (`pending` / `completed` / `expired`), order reference (the Telegram payment charge id for Stars), payer phone (normalized `251XXXXXXXXX`), and timestamps. The `session_id` is unique, so retries cannot duplicate a donation.
 - **D1 `user_phones`** — each user's saved numbers, first/last used timestamps, use count, and `hidden_at` for numbers hidden from suggestions. Hidden numbers stay in the table and can be toggled back with `/phones`; existing donation phones are backfilled by `0004_user_phones.sql`.
-- **KV `SESSIONS`** — each user's latest checkout session for up to 24 hours, a pending gateway choice for 15 minutes while the bot waits for a phone number, and processed payment-webhook event ids for 7 days.
+- **KV `SESSIONS`** — each user's latest checkout session for up to 24 hours, a pending gateway choice for 15 minutes while the bot waits for a phone number, processed payment-webhook event ids for 7 days, and the latest broadcast job (`admin:broadcast:job`, 7 days).
 
-The payer's phone number is stored on the donation row so the private admin dashboard can show which mobile money number paid; the checkout prompt tells the payer this. The payment API key is never stored in D1. Telegram's webhook secret header is checked before processing updates.
+The payer's phone number is stored on the donation row so the private admin dashboard can show which mobile money number paid; the checkout prompt tells the payer this. The payment API key is never stored in D1. Telegram's webhook secret header is checked before processing updates. Telegram Stars use Telegram's own payment flow (`pre_checkout_query` / `successful_payment`) and store no phone number.
 
 ## Payment webhooks
 
@@ -178,8 +183,10 @@ The same recovery run is available to allowlisted admins from **System → Recon
 | `src/bot.ts`                                      | Telegram updates, donation flow, `/halloffame`         |
 | `src/webhooks.ts`                                 | Signed payment webhook handler                         |
 | `src/db.ts`                                       | D1 users, donations, reconciliation, leaderboard query |
-| `src/admin.ts`                                    | `/admin` routes, Telegram OIDC/PKCE, sessions, admin API |
+| `src/admin.ts`                                    | `/admin` routes, Telegram OIDC/PKCE, sessions, admin API, broadcast API |
 | `src/admin-db.ts`                                 | Batched dashboard queries (overview, ledger, donors, bot users) |
+| `src/broadcast.ts`                                | Changelog/custom broadcasts, rate-limited batches, KV job state |
+| `src/changelog.ts`                                | Parses `CHANGELOG.md` into Telegram-safe HTML announcements |
 | `src/session.ts`                                  | KV sessions, pending choices, update dedupe            |
 | `src/payment.ts`                                  | Payment API client with timeouts                       |
 | `src/telegram.ts`                                 | Telegram API client with retries                       |
@@ -221,4 +228,4 @@ Use a test API key and a test-mode pay-what-you-want product. Send `/start` to t
 
 If the test key shared in chat is used outside this private test, rotate it in the provider dashboard and set the replacement as the Worker secret.
 
-For the dashboard, sign in at `/admin` with an allowlisted Telegram account and confirm the overview totals match the D1 rows (`/admin/api/donations` is the same data the ledger renders), the ledger shows the payer phone number stored with each new checkout, and **Bot users** lists the Telegram accounts that started or interacted with the bot. Sign in with a non-allowlisted account to confirm the `not_allowed` error, and check that removing an id from `ADMIN_TELEGRAM_IDS` and redeploying immediately rejects the existing cookie.
+For the dashboard, sign in at `/admin` with an allowlisted Telegram account and confirm the overview totals match the D1 rows (`/admin/api/donations` is the same data the ledger renders), the ledger shows the payer phone number stored with each new checkout and the separate Telegram Stars amounts, and **Bot users** lists the Telegram accounts that started or interacted with the bot. Test the Stars flow with `/stars` (a real Stars balance is needed to complete payment) and confirm Stars rows appear in the ledger and in the separate Stars strip without changing ETB totals. Open **Announce** to confirm the changelog list loads from `CHANGELOG.md`, and send a custom message only to a test audience before broadcasting to everyone. Sign in with a non-allowlisted account to confirm the `not_allowed` error, and check that removing an id from `ADMIN_TELEGRAM_IDS` and redeploying immediately rejects the existing cookie.

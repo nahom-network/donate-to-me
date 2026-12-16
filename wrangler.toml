@@ -24,9 +24,16 @@ binding = "ASSETS"
 # Set it once as a secret instead; secrets survive deploys:
 #   pnpm exec wrangler secret put JAMI_PRODUCT_ID
 
+# Import Markdown files (CHANGELOG.md) as text for admin announcements.
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]
+fallthrough = true
+
 # Users can customize these during deployment
 [vars]
 DONATION_AMOUNTS = "1,5,10,50,100,250,500"
+STAR_AMOUNTS = "10,50,100,250"
 WEBHOOK_URL = ""
 # Optional: public image URL for /start. Empty uses the bundled sticker.
 START_IMAGE_URL = ""

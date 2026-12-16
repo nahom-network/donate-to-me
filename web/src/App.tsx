@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { CircleAlert, RotateCcw } from "lucide-react";
 import { api } from "./api";
 import { Shell } from "./Shell";
+import { AnnouncePage } from "./pages/Announce";
 import { DonationsPage } from "./pages/Donations";
 import { DonorsPage } from "./pages/Donors";
 import { Login } from "./pages/Login";
@@ -71,6 +72,7 @@ export function App() {
             <Route path="donations" element={<DonationsPage />} />
             <Route path="donors" element={<DonorsPage />} />
             <Route path="users" element={<UsersPage />} />
+            <Route path="announce" element={<AnnouncePage />} />
             <Route path="system" element={<SystemPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

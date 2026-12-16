@@ -19,6 +19,7 @@ export async function ensureBotProfile(env: Env): Promise<void> {
   await telegram(env, "setMyCommands", {
     commands: [
       { command: "donate", description: "Choose a donation amount" },
+      { command: "stars", description: "Donate with Telegram Stars" },
       { command: "status", description: "Check your latest checkout" },
       { command: "halloffame", description: "Top 3 donors" },
       { command: "phones", description: "Show or hide saved numbers" },
@@ -48,6 +49,7 @@ const REQUIRED_UPDATE_TYPES = [
   "message",
   "callback_query",
   "widget_query",
+  "pre_checkout_query",
 ] as const;
 
 /**
@@ -246,7 +248,13 @@ async function setWebhook(env: Env, url: string, dropPending: boolean) {
       ...body,
       // widget_query (Bot API 10.4) carries every tap inside the amount
       // picker; without it in allowed_updates those taps are never delivered.
-      allowed_updates: ["message", "callback_query", "widget_query"],
+      // pre_checkout_query is required to approve Telegram Stars invoices.
+      allowed_updates: [
+        "message",
+        "callback_query",
+        "widget_query",
+        "pre_checkout_query",
+      ],
     });
   } catch (error) {
     // An API deployment that predates widgets rejects the unknown update type.
@@ -258,7 +266,7 @@ async function setWebhook(env: Env, url: string, dropPending: boolean) {
     );
     await telegram(env, "setWebhook", {
       ...body,
-      allowed_updates: ["message", "callback_query"],
+      allowed_updates: ["message", "callback_query", "pre_checkout_query"],
     });
   }
 }

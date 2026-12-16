@@ -42,7 +42,7 @@ export function DonorsPage() {
       <PageHeader
         eyebrow="Supporters"
         title="The people behind the number."
-        subtitle="Lifetime giving, aggregated across every completed donation. First names only in the bot; identity stays here."
+        subtitle="Lifetime ETB giving, aggregated across every completed donation. First names only in the bot; identity stays here. Telegram Stars are tracked separately."
         actions={<RefreshButton onClick={refresh} loading={loading} />}
       />
 

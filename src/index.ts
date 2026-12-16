@@ -1,6 +1,7 @@
 import type { Env, TgUpdate } from "./types";
 import { handleAdmin } from "./admin";
 import { handleUpdate } from "./bot";
+import { resumeBroadcast } from "./broadcast";
 import { reconcileDonations, reconcileSessions } from "./db";
 import {
   checkWebhook,
@@ -105,6 +106,11 @@ export default {
     ctx.waitUntil(
       reconcileDonations(env).catch((error) =>
         console.error("Donation reconciliation failed", errorMessage(error)),
+      ),
+    );
+    ctx.waitUntil(
+      resumeBroadcast(env).catch((error) =>
+        console.error("Broadcast resume failed", errorMessage(error)),
       ),
     );
     ctx.waitUntil(

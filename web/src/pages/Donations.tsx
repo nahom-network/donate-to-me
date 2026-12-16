@@ -149,6 +149,7 @@ export function DonationsPage() {
               <option value="telebirr">Telebirr</option>
               <option value="mpesa">M-Pesa</option>
               <option value="cbe">CBE Birr</option>
+              <option value="stars">Telegram Stars</option>
             </select>
           </div>
         </div>
@@ -207,8 +208,17 @@ export function DonationsPage() {
                         </div>
                       </td>
                       <td className="num">
-                        {birr(donation.amountMinor)}
-                        <small>ETB</small>
+                        {donation.currency === "XTR" ? (
+                          <>
+                            {count(donation.amountMinor)}
+                            <small>⭐</small>
+                          </>
+                        ) : (
+                          <>
+                            {birr(donation.amountMinor)}
+                            <small>ETB</small>
+                          </>
+                        )}
                       </td>
                       <td>
                         <GatewayChip gateway={donation.gateway} />
@@ -361,8 +371,10 @@ function DonationDrawer({
           <div>
             <p className="eyebrow">Donation #{donation.id}</p>
             <h2>
-              {birr(donation.amountMinor)}
-              <small>ETB</small>
+              {donation.currency === "XTR"
+                ? `${count(donation.amountMinor)} ⭐`
+                : birr(donation.amountMinor)}
+              {donation.currency !== "XTR" ? <small>ETB</small> : null}
             </h2>
           </div>
           <div className="drawer-actions">
@@ -463,7 +475,9 @@ function DonationDrawer({
                 )}
               </Detail>
               <Detail label="Amount">
-                {birr(donation.amountMinor)} ETB
+                {donation.currency === "XTR"
+                  ? `${count(donation.amountMinor)} Telegram Stars`
+                  : `${birr(donation.amountMinor)} ETB`}
               </Detail>
               <Detail label="Currency">{donation.currency}</Detail>
               <Detail label="Status">{statusLabel(donation.status)}</Detail>

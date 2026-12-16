@@ -7,8 +7,22 @@ import {
   getSystemStats,
 } from "./admin-db";
 import { reconcileDonations, reconcileSessions } from "./db";
+import {
+  countRecipients,
+  getBroadcastJob,
+  processBroadcast,
+  publicBroadcastJob,
+  startBroadcast,
+} from "./broadcast";
+import { findChangelogEntry, getChangelogPreviews } from "./changelog";
 import { health } from "./health";
-import { errorMessage, fetchWithTimeout, json } from "./util";
+import {
+  errorMessage,
+  escapeHtml,
+  fetchWithTimeout,
+  json,
+  visibleHtmlLength,
+} from "./util";
 
 const OIDC_ISSUER = "https://oauth.telegram.org";
 const OIDC_AUTH_URL = `${OIDC_ISSUER}/auth`;
@@ -454,6 +468,93 @@ async function api(
         intParam(url.searchParams.get("limit"), 50, 1, 100),
         intParam(url.searchParams.get("offset"), 0, 0, 100_000),
       ),
+    );
+  }
+
+  if (path === "/admin/api/changelog") {
+    if (request.method !== "GET") return apiJson({ ok: false }, 405);
+    return apiJson({ entries: getChangelogPreviews() });
+  }
+
+  if (path === "/admin/api/broadcast") {
+    if (request.method === "GET") {
+      return apiJson({
+        job: publicBroadcastJob(await getBroadcastJob(env)),
+        users: await countRecipients(env),
+      });
+    }
+    if (request.method !== "POST") return apiJson({ ok: false }, 405);
+    if (!sameOrigin(request)) return apiJson({ ok: false }, 403);
+    if (request.headers.get("x-requested-with") !== "dashboard") {
+      return apiJson({ ok: false, error: "Missing request header" }, 403);
+    }
+    if (!env.DB) return apiJson({ ok: false, error: "DB binding missing" }, 503);
+
+    let body: { version?: unknown; text?: unknown; format?: unknown };
+    try {
+      body = (await request.json()) as {
+        version?: unknown;
+        text?: unknown;
+        format?: unknown;
+      };
+    } catch {
+      return apiJson({ ok: false, error: "Invalid JSON body" }, 400);
+    }
+
+    let html: string;
+    let label: string;
+    if (typeof body.version === "string" && body.version.trim()) {
+      const entry = findChangelogEntry(body.version);
+      if (!entry) {
+        return apiJson(
+          { ok: false, error: "Unknown changelog version." },
+          404,
+        );
+      }
+      html = entry.html;
+      label = `Changelog v${entry.version}`;
+    } else {
+      const raw = typeof body.text === "string" ? body.text.trim() : "";
+      if (!raw) {
+        return apiJson({ ok: false, error: "Message is empty." }, 400);
+      }
+      if (raw.length > 4000) {
+        return apiJson(
+          { ok: false, error: "Message is too long (max 4,000 characters)." },
+          400,
+        );
+      }
+      if (body.format === "html") {
+        html = raw;
+        label = "Custom message (HTML)";
+      } else {
+        html = escapeHtml(raw);
+        label = "Custom message";
+      }
+      if (visibleHtmlLength(html) > 4096) {
+        return apiJson(
+          {
+            ok: false,
+            error:
+              "Message is too long after formatting (max 4,096 characters).",
+          },
+          400,
+        );
+      }
+    }
+
+    const result = await startBroadcast(env, { html, label });
+    if (!result.job) {
+      const running = result.error?.includes("already running");
+      return apiJson(
+        { ok: false, error: result.error ?? "Could not start broadcast." },
+        running ? 409 : 400,
+      );
+    }
+    ctx.waitUntil(processBroadcast(env));
+    return apiJson(
+      { ok: true, job: publicBroadcastJob(result.job) },
+      202,
     );
   }
 
