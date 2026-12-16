@@ -112,6 +112,19 @@ export async function sendWidget(
   return result?.message_id;
 }
 
+export async function sendRichMessage(
+  env: Env,
+  chatId: number,
+  html: string,
+): Promise<number | undefined> {
+  const result = await telegram<{ message_id: number }>(env, "sendRichMessage", {
+    chat_id: chatId,
+    rich_message: { html },
+    protect_content: true,
+  });
+  return result?.message_id;
+}
+
 /**
  * Answer a widget tap. Must arrive within 15 seconds or the widget sees
  * `TIMEOUT`. The answer carries `data` only; change the widget with

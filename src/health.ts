@@ -21,6 +21,7 @@ export async function ensureBotProfile(env: Env): Promise<void> {
       { command: "donate", description: "Choose a donation amount" },
       { command: "status", description: "Check your latest checkout" },
       { command: "halloffame", description: "Top 3 donors" },
+      { command: "phones", description: "Show or hide saved numbers" },
       { command: "help", description: "How donations work" },
       { command: "cancel", description: "Cancel the current donation" },
     ],

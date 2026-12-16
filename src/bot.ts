@@ -19,6 +19,7 @@ import {
   sendMessage,
   sendMessageGetId,
   sendPhoto,
+  sendRichMessage,
   sendWidget,
 } from "./telegram";
 import {
@@ -40,12 +41,26 @@ import {
 } from "./session";
 import {
   getDonationBySession,
+  getSuggestedPhones,
+  getUserPhones,
+  hideUserPhone,
   markDonationCompleted,
   markDonationExpired,
   recordUser,
+  recordUserPhone,
+  toggleUserPhoneHidden,
   upsertDonation,
+  type SavedPhone,
+  type SuggestedPhone,
 } from "./db";
-import { errorMessage, escapeHtml, formatEtb, gatewayLabel } from "./util";
+import {
+  errorMessage,
+  escapeHtml,
+  formatEtb,
+  formatPhone,
+  gatewayLabel,
+  phoneMatchesGateway,
+} from "./util";
 
 export async function handleUpdate(
   update: TgUpdate,
@@ -165,11 +180,21 @@ async function onMessage(message: TgMessage, env: Env, origin?: string) {
   if (command === "status") {
     return showStatus(chatId, userId, env);
   }
+  if (command === "phones" || command === "suggestions") {
+    if (!userId) {
+      return sendMessage(
+        env,
+        chatId,
+        "I couldn’t identify this Telegram account. Open a direct chat with me.",
+      );
+    }
+    return showPhones(env, chatId, userId);
+  }
   if (command === "help") {
     return sendMessage(
       env,
       chatId,
-      "Use /donate to pick an amount and payment method. Next, reply to the prompt with the mobile number registered with your Telebirr, M-Pesa, or CBE Birr account so the payment request can be sent. Use /status to check the result, /halloffame to see the top donors, or /cancel to stop.",
+      "Use /donate to pick an amount and payment method. Next, reply to the prompt with the mobile number registered with your Telebirr, M-Pesa, or CBE Birr account so the payment request can be sent. Use /status to check the result, /halloffame to see the top donors, /phones to show or hide your saved numbers, or /cancel to stop.",
     );
   }
 
@@ -256,6 +281,33 @@ function startImageUrl(env: Env, origin?: string): string {
 async function onCallback(query: TgCallback, env: Env) {
   const chatId = query.message?.chat.id;
   const messageId = query.message?.message_id;
+  const data = query.data ?? "";
+
+  // Saved-phone suggestions arrive from rich message buttons as ordinary
+  // callback queries. Handle them before the generic answer so "Don't suggest"
+  // can show its own toast.
+  const phoneAction = /^phone:(use|hide|toggle):(251\d{9})$/.exec(data);
+  if (phoneAction && chatId) {
+    const action = phoneAction[1] as "use" | "hide" | "toggle";
+    await answerCallback(
+      env,
+      query.id,
+      action === "hide"
+        ? "Won’t suggest that number again."
+        : action === "toggle"
+          ? "Updated."
+          : undefined,
+    );
+    return onPhoneAction(
+      env,
+      chatId,
+      query.from.id,
+      action,
+      phoneAction[2],
+      messageId,
+    );
+  }
+
   // Answering an old button can fail ("query is too old"); that must not stop
   // the rest of the checkout flow.
   await answerCallback(env, query.id);
@@ -347,8 +399,8 @@ async function onCallback(query: TgCallback, env: Env) {
   }
 
   // The payment API needs the payer's phone number to send the payment
-  // request. Remember the choice briefly and ask for it; the number itself is
-  // never persisted.
+  // request. Remember the choice briefly and ask for it; the normalized
+  // number is saved with the donation row once the checkout is created.
   const pending: PendingCheckout = {
     amount,
     gateway,
@@ -364,7 +416,91 @@ async function onCallback(query: TgCallback, env: Env) {
     userId,
     pending,
     phonePromptText(gateway, amount),
+    true,
   );
+}
+
+/** A tap on a saved-number button in the suggestion rich message or /phones. */
+async function onPhoneAction(
+  env: Env,
+  chatId: number,
+  userId: number,
+  action: "use" | "hide" | "toggle",
+  phone: string,
+  messageId?: number,
+) {
+  // Suggestions are private-chat only, like every other donation step.
+  if (chatId !== userId) {
+    return sendMessage(
+      env,
+      chatId,
+      "Open a direct chat with me and send /donate.",
+    );
+  }
+
+  if (action === "toggle") {
+    const hidden = await toggleUserPhoneHidden(env, userId, phone);
+    if (hidden === null) {
+      return sendMessage(
+        env,
+        chatId,
+        "That saved number is no longer in your list. Send /phones to see your current numbers.",
+      );
+    }
+    if (messageId) {
+      await showPhones(env, chatId, userId, messageId);
+    }
+    return;
+  }
+
+  if (action === "hide") {
+    await hideUserPhone(env, userId, phone);
+    if (messageId) await deleteMessage(env, chatId, messageId);
+    const pending = await getPending(env, userId);
+    const nextId = pending
+      ? await sendPhoneSuggestions(env, chatId, userId, pending.gateway)
+      : undefined;
+    await updateSuggestionMessageId(env, userId, nextId);
+    return;
+  }
+
+  const pending = await getPending(env, userId);
+  if (!pending) {
+    if (messageId) await deleteMessage(env, chatId, messageId);
+    return sendMessage(
+      env,
+      chatId,
+      "That checkout expired. Send /donate to start a new one.",
+    );
+  }
+  if (!phoneMatchesGateway(phone, pending.gateway)) {
+    return sendMessage(
+      env,
+      chatId,
+      `That number doesn’t match ${gatewayLabel(pending.gateway)}. Reply with ${phoneHint(pending.gateway)}, e.g. <code>${phoneExample(pending.gateway)}</code>.`,
+    );
+  }
+  // completeCheckout removes the saved suggestion card recorded on pending.
+  const withCard: PendingCheckout = messageId
+    ? { ...pending, suggestionMessageId: pending.suggestionMessageId ?? messageId }
+    : pending;
+  return completeCheckout(env, chatId, userId, withCard, phone);
+}
+
+/** Keep the stored pending checkout pointing at the current suggestion card. */
+async function updateSuggestionMessageId(
+  env: Env,
+  userId: number,
+  messageId: number | undefined,
+): Promise<void> {
+  const pending = await getPending(env, userId);
+  if (!pending) return;
+  const updated: PendingCheckout = { ...pending };
+  if (messageId) updated.suggestionMessageId = messageId;
+  else delete updated.suggestionMessageId;
+  await env.SESSIONS.put(pendingKey(userId), JSON.stringify(updated), {
+    expirationTtl: PENDING_TTL_SECONDS,
+  });
 }
 
 /**
@@ -478,6 +614,7 @@ async function onWidgetQuery(query: TgWidgetQuery, env: Env) {
     userId,
     { amount, gateway, createdAt: Date.now(), widgetMessageId: messageId },
     phonePromptText(gateway, amount),
+    true,
   );
   return setPickerState(env, chatId, messageId, { s: "p", a: amount, g: gateway });
 }
@@ -540,9 +677,12 @@ async function completeCheckout(
   pending: PendingCheckout,
   phone: string,
 ) {
-  // The ForceReply prompt is no longer needed.
+  // The ForceReply prompt and the saved-number card are no longer needed.
   if (pending.promptMessageId) {
     await deleteMessage(env, chatId, pending.promptMessageId);
+  }
+  if (pending.suggestionMessageId) {
+    await deleteMessage(env, chatId, pending.suggestionMessageId);
   }
 
   if (Date.now() - pending.createdAt > PENDING_TTL_SECONDS * 1000) {
@@ -592,6 +732,9 @@ async function completeCheckout(
     );
   }
 
+  // Save the number so future checkouts can offer it as a suggestion.
+  await recordUserPhone(env, userId, phone);
+
   if ("orderId" in checkout) {
     await upsertDonation(env, {
       userId,
@@ -601,6 +744,7 @@ async function completeCheckout(
       status: "completed",
       orderId: checkout.orderId,
       completedAt: Date.now(),
+      phone,
     });
     await sendCelebration(
       env,
@@ -619,6 +763,7 @@ async function completeCheckout(
     sessionId: checkout.sessionId,
     amountMinor: pending.amount * 100,
     createdAt: Date.now(),
+    phone,
     widgetMessageId: pending.widgetMessageId,
   };
   const saveSession = () =>
@@ -634,6 +779,7 @@ async function completeCheckout(
     amountMinor: pending.amount * 100,
     gateway: pending.gateway,
     status: "pending",
+    phone,
   });
 
   let messageId: number | undefined;
@@ -702,7 +848,11 @@ async function resetPending(
   if (!userId) return [];
   const pending = await readPending(env, userId);
   const deleted: number[] = [];
-  for (const id of [pending?.promptMessageId, pending?.widgetMessageId]) {
+  for (const id of [
+    pending?.promptMessageId,
+    pending?.suggestionMessageId,
+    pending?.widgetMessageId,
+  ]) {
     if (!id || id === keepMessageId) continue;
     if (await deleteMessage(env, chatId, id)) deleted.push(id);
   }
@@ -726,6 +876,9 @@ async function cancelPending(
   const pending = await readPending(env, userId);
   if (pending?.promptMessageId) {
     await deleteMessage(env, chatId, pending.promptMessageId);
+  }
+  if (pending?.suggestionMessageId) {
+    await deleteMessage(env, chatId, pending.suggestionMessageId);
   }
   await clearPending(env, userId);
 
@@ -793,7 +946,7 @@ function phonePromptText(gateway: Gateway, amount: number) {
   return (
     `You chose <b>${gatewayLabel(gateway)}</b> for <b>${formatEtb(amount)}</b>.\n\n` +
     `Reply with ${phoneHint(gateway)} so the payment request can be sent, e.g. <code>${phoneExample(gateway)}</code>.\n\n` +
-    `<i>Your number is used only to start this payment and isn’t stored by this bot.</i>`
+    `<i>Your number is used to start this payment and is saved with the donation record.</i>`
   );
 }
 
@@ -810,7 +963,8 @@ function forceReply(placeholder: string) {
 
 /**
  * Send (or replace) the phone prompt as a ForceReply. The message id is stored
- * with the pending checkout so the prompt can be removed once it is used.
+ * with the pending checkout so the prompt can be removed once it is used. On
+ * the first prompt, saved numbers for the chosen rail are offered above it.
  */
 async function promptForPhone(
   env: Env,
@@ -818,9 +972,19 @@ async function promptForPhone(
   userId: number,
   pending: PendingCheckout,
   text: string,
+  withSuggestions = false,
 ): Promise<void> {
   if (pending.promptMessageId) {
     await deleteMessage(env, chatId, pending.promptMessageId);
+  }
+  let suggestionMessageId = pending.suggestionMessageId;
+  if (withSuggestions && !suggestionMessageId) {
+    suggestionMessageId = await sendPhoneSuggestions(
+      env,
+      chatId,
+      userId,
+      pending.gateway,
+    );
   }
   const messageId = await sendMessageGetId(
     env,
@@ -829,9 +993,142 @@ async function promptForPhone(
     forceReply(phonePlaceholder(pending.gateway)),
   );
   const updated: PendingCheckout = { ...pending, promptMessageId: messageId };
+  if (suggestionMessageId) updated.suggestionMessageId = suggestionMessageId;
   await env.SESSIONS.put(pendingKey(userId), JSON.stringify(updated), {
     expirationTtl: PENDING_TTL_SECONDS,
   });
+}
+
+/**
+ * Offer the user's own saved numbers for the selected rail in a rich message
+ * with phone-number text and callback buttons. Falls back to a plain message
+ * with an inline keyboard when the API rejects rich messages.
+ */
+async function sendPhoneSuggestions(
+  env: Env,
+  chatId: number,
+  userId: number,
+  gateway: Gateway,
+): Promise<number | undefined> {
+  const suggestions = await getSuggestedPhones(env, userId, gateway);
+  if (!suggestions.length) return undefined;
+
+  try {
+    return await sendRichMessage(
+      env,
+      chatId,
+      renderPhoneSuggestionsHtml(suggestions, gateway),
+    );
+  } catch (error) {
+    console.warn(
+      "Rich phone suggestions rejected, using inline keyboard",
+      errorMessage(error),
+    );
+  }
+
+  try {
+    const rows: InlineButton[][] = suggestions.map(({ phone }) => [
+      {
+        text: `Use ${formatPhone(phone)}`,
+        callback_data: `phone:use:${phone}`,
+        style: "success",
+      },
+      {
+        text: "Don’t suggest",
+        callback_data: `phone:hide:${phone}`,
+        style: "primary",
+      },
+    ]);
+    return await sendMessageGetId(
+      env,
+      chatId,
+      `<b>Saved numbers</b>\nPick one for this <b>${escapeHtml(gatewayLabel(gateway))}</b> donation, or reply with a different number. /phones manages saved numbers.`,
+      { inline_keyboard: rows },
+    );
+  } catch (error) {
+    console.warn("Could not send phone suggestions", errorMessage(error));
+    return undefined;
+  }
+}
+
+function renderPhoneSuggestionsHtml(
+  suggestions: SuggestedPhone[],
+  gateway: string,
+): string {
+  const phones = suggestions
+    .map(
+      ({ phone }) =>
+        `<a href="tel:+${phone}">${escapeHtml(formatPhone(phone))}</a>`,
+    )
+    .join(" · ");
+  const buttons = suggestions
+    .map(({ phone }) => {
+      const label = escapeHtml(formatPhone(phone));
+      return (
+        `<tg-button-row>\n` +
+        `  <tg-button type="callback_data" style="success" data="phone:use:${phone}">Use ${label}</tg-button>\n` +
+        `  <tg-button type="callback_data" style="link" data="phone:hide:${phone}">Don’t suggest</tg-button>\n` +
+        `</tg-button-row>`
+      );
+    })
+    .join("\n");
+  return (
+    `<p><b>Saved numbers</b></p>\n` +
+    `<p>${phones}</p>\n` +
+    `<p>Pick one below for this <b>${escapeHtml(gatewayLabel(gateway))}</b> donation, or reply with a different number. /cancel to stop, or use /phones to show or hide saved numbers.</p>\n` +
+    buttons
+  );
+}
+
+/** Show the saved-number list, optionally editing the message that toggled it. */
+async function showPhones(
+  env: Env,
+  chatId: number,
+  userId: number,
+  editMessageId?: number,
+): Promise<void> {
+  const phones = await getUserPhones(env, userId);
+  const { text, replyMarkup } = renderPhonesView(phones);
+  if (editMessageId) {
+    return editMessageText(
+      env,
+      chatId,
+      editMessageId,
+      text,
+      replyMarkup ?? { inline_keyboard: [] },
+    );
+  }
+  return sendMessage(env, chatId, text, replyMarkup);
+}
+
+function renderPhonesView(phones: SavedPhone[]): {
+  text: string;
+  replyMarkup?: { inline_keyboard: InlineButton[][] };
+} {
+  if (!phones.length) {
+    return {
+      text: "You don’t have any saved phone numbers yet. Once you start a donation with a number, it can be suggested next time. Send /donate to start.",
+    };
+  }
+  const lines = phones.map(
+    (saved) =>
+      `• ${escapeHtml(formatPhone(saved.phone))} — ${saved.hiddenAt ? "hidden" : "suggested"}`,
+  );
+  const rows: InlineButton[][] = phones.map((saved) => [
+    {
+      text: `${saved.hiddenAt ? "Show" : "Hide"} ${formatPhone(saved.phone)}`,
+      callback_data: `phone:toggle:${saved.phone}`,
+      style: saved.hiddenAt ? "success" : "primary",
+    },
+  ]);
+  return {
+    text:
+      `<b>Saved numbers</b>\n\n` +
+      `These are the numbers you’ve used to start a donation. Hidden numbers stay saved but won’t be suggested.\n\n` +
+      `${lines.join("\n")}\n\n` +
+      `Tap a button to hide or show that number in suggestions.`,
+    replyMarkup: { inline_keyboard: rows },
+  };
 }
 
 function removeKeyboard() {
@@ -905,6 +1202,7 @@ async function showStatus(
           status: "completed",
           orderId: status.orderId,
           completedAt: Date.now(),
+          phone: session.phone ?? null,
         });
         await deleteCheckoutMessage(env, userId, session.sessionId);
       }

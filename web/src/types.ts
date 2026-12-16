@@ -31,6 +31,27 @@ export type Donation = {
   userId: number;
   firstName: string | null;
   username: string | null;
+  phone: string | null;
+};
+
+export type BotUser = {
+  userId: number;
+  firstName: string | null;
+  username: string | null;
+  languageCode: string | null;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  interactions: number;
+  completedCount: number;
+  totalMinor: number;
+  checkoutCount: number;
+};
+
+export type BotUsersResponse = {
+  items: BotUser[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 export type Donor = {

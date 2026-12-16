@@ -76,6 +76,8 @@ export async function upsertDonation(
     orderId?: string | null;
     createdAt?: number;
     completedAt?: number | null;
+    /** Normalized payer phone (251XXXXXXXXX). */
+    phone?: string | null;
   },
   strict = false,
 ): Promise<boolean> {
@@ -86,15 +88,16 @@ export async function upsertDonation(
   try {
     await env.DB.prepare(
       `INSERT INTO donations
-         (user_id, session_id, amount_minor, gateway, status, order_id, created_at, completed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         (user_id, session_id, amount_minor, gateway, status, order_id, created_at, completed_at, phone)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET
          status = CASE
            WHEN donations.status = 'completed' THEN 'completed'
            ELSE excluded.status
          END,
          order_id = COALESCE(excluded.order_id, donations.order_id),
-         completed_at = COALESCE(excluded.completed_at, donations.completed_at)`,
+         completed_at = COALESCE(excluded.completed_at, donations.completed_at),
+         phone = COALESCE(excluded.phone, donations.phone)`,
     )
       .bind(
         donation.userId,
@@ -105,6 +108,7 @@ export async function upsertDonation(
         donation.orderId ?? null,
         donation.createdAt ?? Date.now(),
         donation.completedAt ?? null,
+        donation.phone ?? null,
       )
       .run();
     return true;
@@ -161,6 +165,142 @@ export async function getDonationBySession(
     .bind(sessionId)
     .first<DonationRecord>();
   return row ?? null;
+}
+
+export type SuggestedPhone = {
+  phone: string;
+  lastUsedAt: number;
+  useCount: number;
+};
+
+export type SavedPhone = SuggestedPhone & {
+  hiddenAt: number | null;
+};
+
+/** Remember a phone used to start a checkout; hidden numbers stay hidden. */
+export async function recordUserPhone(
+  env: Env,
+  userId: number,
+  phone: string,
+): Promise<void> {
+  if (!env.DB || !/^251\d{9}$/.test(phone)) return;
+  const now = Date.now();
+  try {
+    await ensureUser(env, userId);
+    await env.DB.prepare(
+      `INSERT INTO user_phones
+         (user_id, phone, first_used_at, last_used_at, use_count)
+       VALUES (?, ?, ?, ?, 1)
+       ON CONFLICT(user_id, phone) DO UPDATE SET
+         last_used_at = excluded.last_used_at,
+         use_count = user_phones.use_count + 1`,
+    )
+      .bind(userId, phone, now, now)
+      .run();
+  } catch (error) {
+    console.error("Could not record user phone", errorMessage(error));
+  }
+}
+
+export async function getSuggestedPhones(
+  env: Env,
+  userId: number,
+  gateway: string,
+  limit = 3,
+): Promise<SuggestedPhone[]> {
+  if (!env.DB) return [];
+  const take = Math.min(Math.max(Math.trunc(limit), 1), 5);
+  const prefix = `${gateway === "mpesa" ? "2517" : "2519"}%`;
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT phone, last_used_at AS lastUsedAt, use_count AS useCount
+       FROM user_phones
+       WHERE user_id = ? AND hidden_at IS NULL AND phone LIKE ?
+       ORDER BY last_used_at DESC, use_count DESC
+       LIMIT ?`,
+    )
+      .bind(userId, prefix, take)
+      .all<SuggestedPhone>();
+    return results ?? [];
+  } catch (error) {
+    console.error("Could not load suggested phones", errorMessage(error));
+    return [];
+  }
+}
+
+/** Hide a phone from suggestions without deleting it from the database. */
+export async function hideUserPhone(
+  env: Env,
+  userId: number,
+  phone: string,
+): Promise<boolean> {
+  if (!env.DB) return false;
+  try {
+    const result = await env.DB.prepare(
+      `UPDATE user_phones SET hidden_at = ?
+       WHERE user_id = ? AND phone = ?`,
+    )
+      .bind(Date.now(), userId, phone)
+      .run();
+    return (result.meta?.changes ?? 0) > 0;
+  } catch (error) {
+    console.error("Could not hide user phone", errorMessage(error));
+    return false;
+  }
+}
+
+export async function getUserPhones(
+  env: Env,
+  userId: number,
+  limit = 10,
+): Promise<SavedPhone[]> {
+  if (!env.DB) return [];
+  const take = Math.min(Math.max(Math.trunc(limit), 1), 20);
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT phone, last_used_at AS lastUsedAt, use_count AS useCount,
+              hidden_at AS hiddenAt
+       FROM user_phones
+       WHERE user_id = ?
+       ORDER BY last_used_at DESC, use_count DESC
+       LIMIT ?`,
+    )
+      .bind(userId, take)
+      .all<SavedPhone>();
+    return results ?? [];
+  } catch (error) {
+    console.error("Could not load saved phones", errorMessage(error));
+    return [];
+  }
+}
+
+/** Flip whether a saved phone is suggested; null when the row does not exist. */
+export async function toggleUserPhoneHidden(
+  env: Env,
+  userId: number,
+  phone: string,
+): Promise<boolean | null> {
+  if (!env.DB) return null;
+  try {
+    const result = await env.DB.prepare(
+      `UPDATE user_phones
+       SET hidden_at = CASE WHEN hidden_at IS NULL THEN ? ELSE NULL END
+       WHERE user_id = ? AND phone = ?`,
+    )
+      .bind(Date.now(), userId, phone)
+      .run();
+    if ((result.meta?.changes ?? 0) === 0) return null;
+    const row = await env.DB.prepare(
+      `SELECT hidden_at AS hiddenAt FROM user_phones
+       WHERE user_id = ? AND phone = ?`,
+    )
+      .bind(userId, phone)
+      .first<{ hiddenAt: number | null }>();
+    return row?.hiddenAt != null;
+  } catch (error) {
+    console.error("Could not toggle user phone", errorMessage(error));
+    return null;
+  }
 }
 
 /** First name for a donor, only used to personalise the celebration card. */
@@ -326,6 +466,7 @@ export async function reconcileSessions(
             status: "completed",
             orderId: status.orderId,
             completedAt: Date.now(),
+            phone: session.phone ?? null,
           },
           true,
         );
@@ -346,6 +487,7 @@ export async function reconcileSessions(
             amountMinor: session.amountMinor,
             gateway: "unknown",
             status: "expired",
+            phone: session.phone ?? null,
           },
           true,
         );

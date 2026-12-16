@@ -19,7 +19,7 @@ The same Worker also serves a private admin dashboard at `/admin`: a React + Vit
    - M-Pesa: a Safaricom number starting with `07` or `+2517` (e.g. `0712345678`).
    - Telebirr and CBE Birr: an Ethio Telecom number starting with `09` or `+2519` (e.g. `0912345678`).
 
-   The payment provider requires the number to send the payment request. The bot forwards it for that checkout and does not store it.
+   The payment provider requires the number to send the payment request. The bot forwards it for that checkout and saves the normalized number on the donation row and in the user's saved-number list so the owner can see which number paid in the admin dashboard. On the next checkout, matching saved numbers are offered as tappable suggestions in a rich message; each has a **Don't suggest** button that hides it from future suggestions without deleting it, and `/phones` lists saved numbers with Show/Hide toggles to reverse a hide.
 
 4. Open the secure checkout (or approve the prompt on the phone). A signed webhook notifies the bot as soon as the payment completes, so it messages you automatically; you can also tap **I’ve paid — check status** or send `/status`.
 5. `/halloffame` shows the top three people by total completed donations, aggregated across all their donations (first names only, no usernames), as a podium widget with **Share** and **Copy top 3** buttons. Telegram never lets a widget be forwarded (`protect_content` is forced in production), so Share posts a `t.me/…?start=fame` link that makes the bot send a fresh podium to whoever opens it.
@@ -90,8 +90,9 @@ Open `https://<YOUR_WORKER_HOST>/admin` and sign in with Telegram. Nothing is pu
 **What it shows**
 
 - **Overview** — settled revenue for the selected 7/30/90-day window, growth against the previous window, checkouts in flight, today and last-24-hour totals, settlement rate, a daily value/volume chart, payment-rail split, the newest checkouts, and all-time top supporters.
-- **Donations** — searchable, filterable ledger (status + rail) with a detail drawer: supporter identity, timeline, amount, rail, order id, session id, and Telegram id.
+- **Donations** — searchable, filterable ledger (status + rail) with a detail drawer: supporter identity, payer phone number, timeline, amount, rail, order id, session id, and Telegram id. Search matches phone numbers in both local (`09…`/`07…`) and normalized (`251…`) form.
 - **Supporters** — lifetime giving aggregated across completed donations, with a podium, search, and per-donor averages.
+- **Bot users** — every Telegram account that started the bot or interacted with it, not just donors: first/last seen, interaction count, language code, and completed-gift totals, with search and pagination.
 - **System** — `/health` data, webhook registration and delivery state, configuration checklist, the allowlist (with a copyable `ADMIN_TELEGRAM_IDS` line), OIDC/session policy, and a background reconciliation runner that reports what it recovered.
 
 **How access works**
@@ -132,17 +133,19 @@ pnpm run dev:web    # Vite on :5173/dashboard/ with HMR, proxies /admin/* to :87
 - `/status` — ask the payment provider for the latest checkout status. The status endpoint reconciles with the provider.
 - `/halloffame` (or `/top`, `/topdonors`) — show the top three donors by completed amount.
 - `/help` — show a short help message.
+- `/phones` (or `/suggestions`) — list your saved phone numbers with a Show/Hide toggle for each suggestion.
 - `/cancel` — cancel a checkout that is waiting for a phone number.
 
-The command menu is registered automatically (from the 15-minute cron job), so the Telegram menu shows `/donate`, `/status`, `/halloffame`, `/help`, and `/cancel`.
+The command menu is registered automatically (from the 15-minute cron job), so the Telegram menu shows `/donate`, `/status`, `/halloffame`, `/phones`, `/help`, and `/cancel`.
 
 ### What is stored
 
 - **D1 `users`** — everyone who interacts with the bot: Telegram id, first name, username, language code, first/last seen timestamps, and an interaction counter.
-- **D1 `donations`** — one row per checkout, linked to `users.id` by foreign key: amount, currency, gateway, status (`pending` / `completed` / `expired`), order reference, and timestamps. The `session_id` is unique, so retries cannot duplicate a donation.
+- **D1 `donations`** — one row per checkout, linked to `users.id` by foreign key: amount, currency, gateway, status (`pending` / `completed` / `expired`), order reference, payer phone (normalized `251XXXXXXXXX`), and timestamps. The `session_id` is unique, so retries cannot duplicate a donation.
+- **D1 `user_phones`** — each user's saved numbers, first/last used timestamps, use count, and `hidden_at` for numbers hidden from suggestions. Hidden numbers stay in the table and can be toggled back with `/phones`; existing donation phones are backfilled by `0004_user_phones.sql`.
 - **KV `SESSIONS`** — each user's latest checkout session for up to 24 hours, a pending gateway choice for 15 minutes while the bot waits for a phone number, and processed payment-webhook event ids for 7 days.
 
-The payer's phone number and the payment API key are not stored in D1. The phone is only forwarded to the payment provider to create the checkout. Telegram's webhook secret header is checked before processing updates.
+The payer's phone number is stored on the donation row so the private admin dashboard can show which mobile money number paid; the checkout prompt tells the payer this. The payment API key is never stored in D1. Telegram's webhook secret header is checked before processing updates.
 
 ## Payment webhooks
 
@@ -176,7 +179,7 @@ The same recovery run is available to allowlisted admins from **System → Recon
 | `src/webhooks.ts`                                 | Signed payment webhook handler                         |
 | `src/db.ts`                                       | D1 users, donations, reconciliation, leaderboard query |
 | `src/admin.ts`                                    | `/admin` routes, Telegram OIDC/PKCE, sessions, admin API |
-| `src/admin-db.ts`                                 | Batched dashboard queries (overview, ledger, donors)   |
+| `src/admin-db.ts`                                 | Batched dashboard queries (overview, ledger, donors, bot users) |
 | `src/session.ts`                                  | KV sessions, pending choices, update dedupe            |
 | `src/payment.ts`                                  | Payment API client with timeouts                       |
 | `src/telegram.ts`                                 | Telegram API client with retries                       |
@@ -218,4 +221,4 @@ Use a test API key and a test-mode pay-what-you-want product. Send `/start` to t
 
 If the test key shared in chat is used outside this private test, rotate it in the provider dashboard and set the replacement as the Worker secret.
 
-For the dashboard, sign in at `/admin` with an allowlisted Telegram account and confirm the overview totals match the D1 rows (`/admin/api/donations` is the same data the ledger renders). Sign in with a non-allowlisted account to confirm the `not_allowed` error, and check that removing an id from `ADMIN_TELEGRAM_IDS` and redeploying immediately rejects the existing cookie.
+For the dashboard, sign in at `/admin` with an allowlisted Telegram account and confirm the overview totals match the D1 rows (`/admin/api/donations` is the same data the ledger renders), the ledger shows the payer phone number stored with each new checkout, and **Bot users** lists the Telegram accounts that started or interacted with the bot. Sign in with a non-allowlisted account to confirm the `not_allowed` error, and check that removing an id from `ADMIN_TELEGRAM_IDS` and redeploying immediately rejects the existing cookie.

@@ -17,6 +17,20 @@ export type DonationRow = {
   userId: number;
   firstName: string | null;
   username: string | null;
+  phone: string | null;
+};
+
+export type BotUserRow = {
+  userId: number;
+  firstName: string | null;
+  username: string | null;
+  languageCode: string | null;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  interactions: number;
+  completedCount: number;
+  totalMinor: number;
+  checkoutCount: number;
 };
 
 export type DonorRow = {
@@ -199,7 +213,8 @@ export async function getOverview(env: Env, days: number): Promise<Overview> {
       `SELECT d.id, d.session_id AS sessionId, d.amount_minor AS amountMinor,
               d.currency, d.gateway, d.status, d.order_id AS orderId,
               d.created_at AS createdAt, d.completed_at AS completedAt,
-              d.user_id AS userId, u.first_name AS firstName, u.username
+              d.user_id AS userId, u.first_name AS firstName, u.username,
+              d.phone
        FROM donations d LEFT JOIN users u ON u.id = d.user_id
        ORDER BY d.created_at DESC LIMIT 8`,
     ),
@@ -436,11 +451,30 @@ export async function getDonations(
   const search = (filters.query ?? "").trim().slice(0, 80);
   if (search) {
     const like = `%${search.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    // Phone numbers are stored as 251XXXXXXXXX, so match local (09…/07…)
+    // and normalized forms as well as the literal text typed in the box.
+    const phoneDigits = search.replace(/\D/g, "");
+    const phoneVariants = new Set<string>();
+    if (phoneDigits.length >= 3) {
+      phoneVariants.add(phoneDigits);
+      if (phoneDigits.startsWith("0")) {
+        phoneVariants.add(`251${phoneDigits.slice(1)}`);
+      } else if (phoneDigits.startsWith("251")) {
+        phoneVariants.add(`0${phoneDigits.slice(3)}`);
+      } else if (phoneDigits.length === 9) {
+        phoneVariants.add(`251${phoneDigits}`);
+      }
+    }
+    const phonePatterns = [...phoneVariants].map((digits) => `%${digits}%`);
+    const phoneClause = phonePatterns.length
+      ? ` OR ${phonePatterns.map(() => "d.phone LIKE ?").join(" OR ")}`
+      : "";
     clauses.push(
       `(u.first_name LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\'
-        OR d.session_id LIKE ? ESCAPE '\\' OR d.order_id LIKE ? ESCAPE '\\')`,
+        OR d.session_id LIKE ? ESCAPE '\\' OR d.order_id LIKE ? ESCAPE '\\'
+        OR d.phone LIKE ? ESCAPE '\\'${phoneClause})`,
     );
-    binds.push(like, like, like, like);
+    binds.push(like, like, like, like, like, ...phonePatterns);
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -453,7 +487,8 @@ export async function getDonations(
         `SELECT d.id, d.session_id AS sessionId, d.amount_minor AS amountMinor,
                 d.currency, d.gateway, d.status, d.order_id AS orderId,
                 d.created_at AS createdAt, d.completed_at AS completedAt,
-                d.user_id AS userId, u.first_name AS firstName, u.username
+                d.user_id AS userId, u.first_name AS firstName, u.username,
+                d.phone
          ${from}
          ORDER BY d.created_at DESC
          LIMIT ? OFFSET ?`,
@@ -520,6 +555,75 @@ export type SystemStats = {
   lastDonationAt: number | null;
   oldestPendingAt: number | null;
 };
+
+export async function getBotUsers(
+  env: Env,
+  query: string,
+  limit = 50,
+  offset = 0,
+): Promise<{
+  items: BotUserRow[];
+  total: number;
+  limit: number;
+  offset: number;
+}> {
+  const db = requireDb(env);
+  const take = Math.min(Math.max(Math.trunc(limit), 1), 100);
+  const skip = Math.max(Math.trunc(offset), 0);
+  const search = query.trim().slice(0, 80);
+  const clauses: string[] = [];
+  const binds: unknown[] = [];
+
+  if (search) {
+    const like = `%${search.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    if (/^\d{1,15}$/.test(search)) {
+      clauses.push(
+        `(u.id = ? OR u.first_name LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\')`,
+      );
+      binds.push(Number(search), like, like);
+    } else {
+      clauses.push(
+        `(u.first_name LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\')`,
+      );
+      binds.push(like, like);
+    }
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+
+  const results = await db.batch([
+    db.prepare(`SELECT COUNT(*) AS total FROM users u ${where}`).bind(...binds),
+    db
+      .prepare(
+        `SELECT u.id AS userId, u.first_name AS firstName, u.username,
+                u.language_code AS languageCode,
+                u.first_seen_at AS firstSeenAt, u.last_seen_at AS lastSeenAt,
+                u.interactions,
+                COALESCE(d.completedCount, 0) AS completedCount,
+                COALESCE(d.totalMinor, 0) AS totalMinor,
+                COALESCE(d.checkoutCount, 0) AS checkoutCount
+         FROM users u
+         LEFT JOIN (
+           SELECT user_id,
+                  SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completedCount,
+                  COALESCE(SUM(CASE WHEN status = 'completed' THEN amount_minor ELSE 0 END), 0) AS totalMinor,
+                  COUNT(*) AS checkoutCount
+           FROM donations
+           GROUP BY user_id
+         ) d ON d.user_id = u.id
+         ${where}
+         ORDER BY u.last_seen_at DESC, u.id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .bind(...binds, take, skip),
+  ]);
+
+  return {
+    items: rows<BotUserRow>(results[1]),
+    total: num(first<{ total: number }>(results[0])?.total),
+    limit: take,
+    offset: skip,
+  };
+}
 
 export async function getSystemStats(env: Env): Promise<SystemStats> {
   const db = requireDb(env);

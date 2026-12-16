@@ -34,6 +34,21 @@ export function escapeHtml(value: string): string {
   );
 }
 
+export function formatPhone(phone: string | null | undefined): string {
+  if (!phone) return "—";
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("251")) {
+    return `+251 ${digits.slice(3, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
+  }
+  return phone;
+}
+
+/** Normalized phone (251...) must match the selected payment rail. */
+export function phoneMatchesGateway(phone: string, gateway: string): boolean {
+  if (!/^251\d{9}$/.test(phone)) return false;
+  return phone.startsWith(gateway === "mpesa" ? "2517" : "2519");
+}
+
 export function gatewayLabel(gateway: string): string {
   return (
     (

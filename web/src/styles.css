@@ -1893,6 +1893,21 @@ code {
   vertical-align: middle;
 }
 
+.phone-cell {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.table.is-static tbody tr {
+  cursor: default;
+}
+
+.table.is-static tbody tr:hover {
+  background: transparent;
+}
+
 .row-chevron {
   color: var(--dim);
   opacity: 0.5;

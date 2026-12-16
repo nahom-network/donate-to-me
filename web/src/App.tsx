@@ -8,6 +8,7 @@ import { DonorsPage } from "./pages/Donors";
 import { Login } from "./pages/Login";
 import { OverviewPage } from "./pages/Overview";
 import { SystemPage } from "./pages/System";
+import { UsersPage } from "./pages/Users";
 import type { SessionInfo } from "./types";
 import { Mark, ToastProvider } from "./ui";
 
@@ -69,6 +70,7 @@ export function App() {
             <Route index element={<OverviewPage />} />
             <Route path="donations" element={<DonationsPage />} />
             <Route path="donors" element={<DonorsPage />} />
+            <Route path="users" element={<UsersPage />} />
             <Route path="system" element={<SystemPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

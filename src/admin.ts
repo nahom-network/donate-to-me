@@ -1,5 +1,11 @@
 import type { Env } from "./types";
-import { getDonations, getDonors, getOverview, getSystemStats } from "./admin-db";
+import {
+  getBotUsers,
+  getDonations,
+  getDonors,
+  getOverview,
+  getSystemStats,
+} from "./admin-db";
 import { reconcileDonations, reconcileSessions } from "./db";
 import { health } from "./health";
 import { errorMessage, fetchWithTimeout, json } from "./util";
@@ -434,6 +440,19 @@ async function api(
         env,
         url.searchParams.get("q") ?? "",
         intParam(url.searchParams.get("limit"), 50, 1, 100),
+      ),
+    );
+  }
+
+  if (path === "/admin/api/users") {
+    if (request.method !== "GET") return apiJson({ ok: false }, 405);
+    if (!env.DB) return apiJson({ ok: false, error: "DB binding missing" }, 503);
+    return apiJson(
+      await getBotUsers(
+        env,
+        url.searchParams.get("q") ?? "",
+        intParam(url.searchParams.get("limit"), 50, 1, 100),
+        intParam(url.searchParams.get("offset"), 0, 0, 100_000),
       ),
     );
   }

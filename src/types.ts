@@ -96,6 +96,8 @@ export type Session = {
   sessionId: string;
   amountMinor: number;
   createdAt: number;
+  /** Normalized payer phone (251XXXXXXXXX), kept for dashboard backfill. */
+  phone?: string;
   /** The checkout prompt message, edited into a receipt once it settles. */
   checkoutMessageId?: number;
   /** The amount-picker widget, removed once the donation settles. */
@@ -109,6 +111,8 @@ export type PendingCheckout = {
   createdAt: number;
   /** Message id of the ForceReply phone prompt, so it can be cleaned up. */
   promptMessageId?: number;
+  /** Message id of the saved-phone suggestion card, so it can be cleaned up. */
+  suggestionMessageId?: number;
   /** Message id of the amount-picker widget that started this checkout. */
   widgetMessageId?: number;
 };

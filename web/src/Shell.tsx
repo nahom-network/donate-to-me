@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ServerCog,
   Users,
+  UsersRound,
   X,
 } from "lucide-react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
@@ -35,6 +36,12 @@ const NAV = [
     label: "Supporters",
     icon: Users,
     hint: "Lifetime value",
+  },
+  {
+    to: "/users",
+    label: "Bot users",
+    icon: UsersRound,
+    hint: "Everyone who started the bot",
   },
   {
     to: "/system",

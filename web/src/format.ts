@@ -16,6 +16,15 @@ export function birrCompact(minor: number): string {
   return value >= 10_000 ? compactFormatter.format(value) : birr(minor);
 }
 
+export function formatPhone(phone: string | null | undefined): string {
+  if (!phone) return "—";
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("251")) {
+    return `+251 ${digits.slice(3, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
+  }
+  return phone;
+}
+
 export function count(value: number): string {
   return amountFormatter.format(value);
 }

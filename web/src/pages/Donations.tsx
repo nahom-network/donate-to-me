@@ -12,6 +12,7 @@ import {
   birr,
   count,
   dateTime,
+  formatPhone,
   relativeTime,
   statusLabel,
 } from "../format";
@@ -80,7 +81,7 @@ export function DonationsPage() {
       <PageHeader
         eyebrow="Donations"
         title="Every checkout, accounted for."
-        subtitle="Search by supporter, session id, or order reference. Completed rows never regress."
+        subtitle="Search by supporter, phone number, session id, or order reference. Completed rows never regress."
         actions={<RefreshButton onClick={refresh} loading={loading} />}
       />
 
@@ -103,7 +104,7 @@ export function DonationsPage() {
             <input
               type="search"
               value={query}
-              placeholder="Search name, @username, session or order id"
+              placeholder="Search name, @username, phone, session or order id"
               onChange={(event) => {
                 setQuery(event.target.value);
                 setOffset(0);
@@ -172,6 +173,7 @@ export function DonationsPage() {
                     <th>Supporter</th>
                     <th className="num">Amount</th>
                     <th>Rail</th>
+                    <th>Phone</th>
                     <th>Status</th>
                     <th>Created</th>
                     <th>Reference</th>
@@ -210,6 +212,18 @@ export function DonationsPage() {
                       </td>
                       <td>
                         <GatewayChip gateway={donation.gateway} />
+                      </td>
+                      <td>
+                        {donation.phone ? (
+                          <span
+                            className="phone-cell"
+                            title={donation.phone}
+                          >
+                            {formatPhone(donation.phone)}
+                          </span>
+                        ) : (
+                          <span className="dim">—</span>
+                        )}
                       </td>
                       <td>
                         <StatusPill status={donation.status} />
@@ -285,8 +299,8 @@ export function DonationsPage() {
       </Card>
 
       <p className="sync-note page-note">
-        Click a row for the full timeline, order reference, and Telegram
-        identity. Times are shown in your local timezone.
+        Click a row for the full timeline, phone number, order reference, and
+        Telegram identity. Times are shown in your local timezone.
       </p>
 
       {selected ? (
@@ -431,6 +445,22 @@ function DonationDrawer({
             <dl className="detail-list">
               <Detail label="Rail">
                 <GatewayChip gateway={donation.gateway} />
+              </Detail>
+              <Detail label="Phone">
+                {donation.phone ? (
+                  <button
+                    type="button"
+                    className="mono-button"
+                    onClick={() =>
+                      copy(formatPhone(donation.phone), "Phone number")
+                    }
+                    title={donation.phone}
+                  >
+                    {formatPhone(donation.phone)}
+                  </button>
+                ) : (
+                  <span className="dim">not recorded</span>
+                )}
               </Detail>
               <Detail label="Amount">
                 {birr(donation.amountMinor)} ETB
