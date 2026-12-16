@@ -141,7 +141,7 @@ pnpm run dev:web    # Vite on :5173/dashboard/ with HMR, proxies /admin/* to :87
 - `/phones` (or `/suggestions`) — list your saved phone numbers with a Show/Hide toggle for each suggestion.
 - `/cancel` — cancel a checkout that is waiting for a phone number.
 
-The command menu is registered automatically (from the 15-minute cron job), so the Telegram menu shows `/donate`, `/stars`, `/status`, `/halloffame`, `/phones`, `/help`, and `/cancel`.
+The command menu is registered automatically with `setMyCommands` from the 15-minute cron job and on the first webhook update after a deploy, so the Telegram menu shows `/donate`, `/stars`, `/status`, `/halloffame`, `/phones`, `/help`, and `/cancel`.
 
 ### What is stored
 

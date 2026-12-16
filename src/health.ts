@@ -8,6 +8,21 @@ import {
 import { telegram } from "./telegram";
 import { errorMessage, json, normalizeUrl, text } from "./util";
 
+export const BOT_COMMANDS = [
+  { command: "donate", description: "Choose a donation amount" },
+  { command: "stars", description: "Donate with Telegram Stars" },
+  { command: "status", description: "Check your latest checkout" },
+  { command: "halloffame", description: "Top 3 donors" },
+  { command: "phones", description: "Show or hide saved numbers" },
+  { command: "help", description: "How donations work" },
+  { command: "cancel", description: "Cancel the current donation" },
+];
+
+/** Set the bot's command menu via setMyCommands. */
+export async function syncBotCommands(env: Env): Promise<void> {
+  await telegram(env, "setMyCommands", { commands: BOT_COMMANDS });
+}
+
 /** Register the command menu and profile text, at most once a day. */
 export async function ensureBotProfile(env: Env): Promise<void> {
   try {
@@ -16,17 +31,7 @@ export async function ensureBotProfile(env: Env): Promise<void> {
     /* fall through and update anyway */
   }
 
-  await telegram(env, "setMyCommands", {
-    commands: [
-      { command: "donate", description: "Choose a donation amount" },
-      { command: "stars", description: "Donate with Telegram Stars" },
-      { command: "status", description: "Check your latest checkout" },
-      { command: "halloffame", description: "Top 3 donors" },
-      { command: "phones", description: "Show or hide saved numbers" },
-      { command: "help", description: "How donations work" },
-      { command: "cancel", description: "Cancel the current donation" },
-    ],
-  });
+  await syncBotCommands(env);
   await telegram(env, "setMyDescription", {
     description:
       "Support me with a secure donation. Choose an amount and pay with Telebirr, M-Pesa, or CBE Birr.",

@@ -41,7 +41,7 @@ export const UPDATE_DEDUPE_TTL_SECONDS = 600;
 export const WEBHOOK_EVENT_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export const WEBHOOK_URL_KEY = "tg:webhook-url";
-export const BOT_PROFILE_CACHE_KEY = "tg:bot-profile:v4";
+export const BOT_PROFILE_CACHE_KEY = "tg:bot-profile:v5";
 /** Bot username for `t.me` deep links, refreshed daily. */
 export const BOT_USERNAME_KEY = "tg:bot-username";
 

@@ -80,6 +80,13 @@ export default {
     // Telegram's timeout, the same update would be retried over and over and
     // the bot would look dead.
     ctx.waitUntil(rememberWebhookUrl(env, url));
+    // Ensure the command menu is registered on the first update after a
+    // deploy (or after a cache-key bump), without waiting for the 15-min cron.
+    ctx.waitUntil(
+      ensureBotProfile(env).catch((error) =>
+        console.error("Bot profile update failed", errorMessage(error)),
+      ),
+    );
     ctx.waitUntil(handleUpdate(update, env, url.origin));
 
     return text("ok");
